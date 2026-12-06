@@ -1,0 +1,16 @@
+{
+  "name": "riic-butler-agent-p0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "start": "node desk.mjs"
+  },
+  "dependencies": {
+    "@mastra/ai-sdk": "1.12.2",
+    "@mastra/core": "1.87.0",
+    "@mastra/libsql": "1.33.0",
+    "ai": "7.0.149",
+    "zod": "^4.0.0"
+  }
+}
