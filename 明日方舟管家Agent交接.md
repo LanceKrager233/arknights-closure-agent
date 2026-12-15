@@ -1,14 +1,28 @@
 # 可露希尔 · 明日方舟独立 Agent 交接
 
+## 当前独立仓库交接（2026-12-16）
+
+当前版本位于 [arknights-closure-agent](https://github.com/LanceKrager233/arknights-closure-agent) 的 `main` 分支。安装和使用见 [README](README.md)。
+运行 npm test 和 npm start，本机页面使用 5218 端口。聊天入口见 desk.html、desk.mjs，模型及工具注册见 assistant.mjs。project-search.mjs 提供本地源码检索，knowledge.mjs 提供知识库。密钥保存在用户配置中。
+
+“开始唤醒”先选择客户端和连接配置。[聊天任务](maa-chat.mjs) 调用 [启动模块](maa-wakeup.mjs)，再由 [Python 助手](maa-wakeup.py) 加载本机 MaaCore。PC 端单独请求 Windows 管理员授权，使用窗口截图、MAA StartUp 和官服主页 OCR 校验。唤醒仅等待助手退出，游戏可继续运行。唤醒时仍可聊天，其他游戏任务需等唤醒完成。
+
+小黑盒抽卡记录由 [导入器](heybox-import.mjs) 解析，[本机服务](gacha-service.mjs) 负责预览和角色校验，[分析模块](gacha-analysis.mjs) 生成统计。测试使用虚构记录。
+
+## 早期架构记录
+
+以下内容保留独立建仓前的原型设计，功能现状和运行方式以 README 为准。
+
+
 更新于 2026-12-05。本次选择的是《管家 Agent 技术架构选型与演进方案》。产品目标是给明日方舟玩家一个独立助手：博士可以在对话里查自己的干员、规划养成，也可以让助手调用本机已经配置好的游戏入口。现阶段先验证 Windows 原型。
 
-## 新对话从这里开始
+### 早期工作树
 
 > 请继续开发明日方舟独立助手「可露希尔」。先打开下面的工作树，阅读本文件，运行现有测试，再启动本地原型。第一步优先把真实模型选工具接到已有聊天页，保留本地指令模式。先在本地验证，等我明确要求再推送或建 PR。
 
 | 项目 | 位置或状态 |
 | --- | --- |
-| 实际工作树 | `C:\Users\34266\.codex\worktrees\butler-agent-p0\activity-calendar-demo` |
+| 历史工作树 | `activity-calendar-demo` |
 | Git 分支 | `codex/butler-agent-p0`，基于 RIIC-Web 的 `develop@871e72598` |
 | 原型目录 | `experiments/butler-agent-p0`，即本文所在目录 |
 | 保存状态 | 当前原型和本文都在本地，尚未提交、推送或创建 Agent PR。新对话请复用这份工作树，克隆远端或切到其他工作树看不到这些文件。 |
@@ -19,7 +33,7 @@
 在 Windows PowerShell 运行。开发时使用 Node.js 24.14.0。在当前工作树已有依赖，可直接测试和启动。
 
 ~~~powershell
-Set-Location 'C:\Users\34266\.codex\worktrees\butler-agent-p0\activity-calendar-demo\experiments\butler-agent-p0'
+Set-Location 'experiments\butler-agent-p0'
 # 首次安装或依赖缺失时运行 npm ci
 npm test
 npm start
@@ -53,6 +67,6 @@ npm start
 
 ## 原始依据与代码入口
 
-- [管家 Agent 技术架构选型与演进方案 · 本机原文](<C:/Users/34266/.codex/attachments/00b27d88-98e1-4b8a-94ab-9decde0c3fae/已粘贴的文本.txt>)：主方案。重点看第 4 节双端架构、第 5 节里程碑和第 6 节待定事项。
-- [多源融合数据底座与活动日历 · 本机原文](<C:/Users/34266/.codex/attachments/2d019435-6bc0-4be6-941b-74278145c56a/已粘贴的文本.txt>)：重点看 §5.2 和 P2 主线 B，定义 Agent 所需的确定性工具和确认写入流程。
+- 《管家 Agent 技术架构选型与演进方案》重点看第 4 节双端架构、第 5 节里程碑和第 6 节待定事项。
+- 《多源融合数据底座与活动日历》重点看 §5.2 和 P2 主线 B，定义 Agent 所需的确定性工具和确认写入流程。
 - [网站现有 Agent 服务端](../../apps/arknights/src/server/agent/) · [本地干员与基建技能图鉴](../../packages/arknights-domain/src/generated/arkntools/) · [原型依赖与运行命令](package.json)。

@@ -1,30 +1,832 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>可露希尔 · 明日方舟助手</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#202723;background:#eeefeb;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1080px;margin:auto;padding:26px}header{display:flex;align-items:center;gap:12px;border-bottom:2px solid #222d27;padding:0 0 15px}header b{font-size:20px}header small{margin-left:auto;color:#426351}header i{width:13px;height:20px;transform:skew(-13deg);background:#c1ea46}.layout{display:grid;grid-template-columns:245px 1fr;gap:18px;margin-top:20px}aside{background:#202b27;color:#f2f5ea;padding:22px;border-top:5px solid #c1ea46;align-self:start}aside img{display:block;width:100%;height:155px;object-fit:contain}h1{font-size:29px;margin:10px 0 0}aside p{color:#b8c7bf;font-size:13px;margin-top:4px}button{font:inherit;cursor:pointer}aside button{display:block;width:100%;margin:8px 0;text-align:left;padding:10px 12px;border:1px solid #57695d;background:transparent;color:white}aside button:hover{background:#334439}section{display:flex;flex-direction:column;background:#fff;border:1px solid #d0d5ca;height:75dvh;min-height:400px}h2{margin:0;font-size:16px;padding:15px 20px;border-bottom:1px solid #dce0d6}#log{flex:1;overflow:auto;padding:20px;background:radial-gradient(#d6dad1 .8px,transparent .8px) 0 0/16px 16px}article{width:fit-content;max-width:91%;margin-bottom:16px;background:#f4f6ef;border-left:3px solid #80954c;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}article small{display:block;color:#5b6a5a;margin-bottom:4px}.user{margin-left:auto;background:#eaf1da;border-color:#a0c05b}.trace{font-size:12px;color:#52634f;border-top:1px solid #d9dfd2;margin-top:8px;padding-top:6px}form{padding:12px;display:flex;gap:8px;border-top:1px solid #dce0d6}input{min-width:0;flex:1;border:1px solid #cbd2c5;padding:12px;font:inherit}form button{background:#29372c;color:white;padding:0 18px;border:0}button:disabled{opacity:.5}button:focus-visible,input:focus-visible,dialog input:focus-visible{outline:2px solid #648427}dialog{width:min(480px,calc(100% - 24px));border:1px solid #667066;padding:22px}dialog h3{margin-top:0}dialog label{display:block;margin:10px 0 4px}dialog input{width:100%;padding:9px}dialog menu{display:flex;justify-content:flex-end;gap:8px;padding:12px 0 0;margin:0}dialog button{padding:8px 14px}.note{font-size:12px;color:#5c685e}@media(max-width:680px){main{padding:12px}.layout{grid-template-columns:1fr;gap:10px;margin-top:10px}aside{padding:10px 14px}aside img{float:right;width:64px;height:64px}aside button{display:inline-block;width:auto;margin:2px;font-size:13px}h1{font-size:18px;margin:0}aside p{margin:2px 0}section{height:64dvh;min-height:300px}}
- .operator-row{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 8px}.operator-chip{display:flex;align-items:center;gap:7px;background:#e8eddf;border:1px solid #cbd4bd;padding:4px 9px 4px 4px;font-weight:600}.operator-chip img{width:34px;height:34px;object-fit:cover;background:#d9dfd2}
-</style>
-<main><header><i></i><b>明日方舟助手</b><small id="mode-label">● 本地指令模式</small></header><div class="layout"><aside><img src="/closure.webp" alt=""><h1>可露希尔</h1><p>RIIC + MAA 知识库与本机工具</p><button data-msg="查阿米娅的基建技能">查阿米娅的基建技能</button><button data-msg="MAA 自定义基建里，空数组和缺少字段有什么区别？">问 MAA 排班协议</button><button data-msg="打开明日方舟">打开明日方舟 ↗</button><button data-msg="打开 MAA">打开 MAA ↗</button><button id="model-settings">连接真实模型…</button><button id="configure">选择游戏入口…</button><button id="configure-maa">选择 MAA 入口…</button></aside><section><h2>与可露希尔对话</h2><div id="log" role="log" aria-live="polite"></div><form><input aria-label="给可露希尔发消息" maxlength="500" placeholder="问基建、MAA，或说「打开 MAA」" required><button>发送</button></form></section></div></main>
+:root{color-scheme:light;--ink:#191c23;--muted:#646c79;--line:#e4e6ea;--blue:#426ef0;--rail:#f7f8fa}
+*{box-sizing:border-box}body{margin:0;background:var(--rail);color:var(--ink);font:15px/1.6 Inter,"Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:transparent}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+main{height:100dvh;display:grid;grid-template-columns:clamp(230px,21vw,330px) minmax(0,1fr);padding-top:12px}
+aside{padding:12px 16px;overflow:auto;display:flex;flex-direction:column;gap:16px}.brand{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:750;letter-spacing:-1px}.brand img{width:42px;height:42px;object-fit:contain}.new{border:1px solid #d9dce1;background:white;border-radius:11px;min-height:44px;font-weight:600}.group{display:grid;gap:2px}.group h3,summary{margin:0 0 4px;padding:0 10px;font-size:13px;color:var(--muted);font-weight:550}.group button,details button{display:block;width:100%;min-height:38px;text-align:left;padding:6px 12px;border-radius:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.group button:hover,details button:hover,.new:hover{background:#eaecef}.group .selected{background:#e8ebef}.group .wake{color:#305bcc;font-weight:650}.settings{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer}
+section{min-height:0;display:flex;flex-direction:column;border-radius:20px 0 0 0;background:#fff;overflow:hidden}.head,nav{padding:0 clamp(16px,3vw,44px);display:flex;align-items:center;gap:20px}.head{min-height:58px}.head h1{margin:0;font-size:17px;font-weight:600}.head small{color:var(--muted);font-size:13px}.toggle{font-size:19px;padding:4px 8px}.collapsed{grid-template-columns:0 minmax(0,1fr)}.collapsed aside{visibility:hidden;overflow:hidden;padding:0}
+nav{border-bottom:1px solid var(--line);gap:28px}nav button{padding:6px 0 10px;border-bottom:2px solid transparent;color:var(--muted)}nav [aria-pressed=true]{color:var(--blue);border-color:var(--blue)}
+.panel{flex:1;overflow:auto;min-height:0;padding:32px max(20px,calc((100% - 810px)/2))}article{margin:0 0 24px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.75}article small{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}.user{border-radius:16px;background:#f1f3f6;padding:9px 16px;max-width:85%;width:fit-content;margin-left:auto}.trace,.note{font-size:13px;color:var(--muted)}.trace{margin-top:8px}.operator-row{display:flex;gap:8px;flex-wrap:wrap}.operator-chip{display:inline-flex;align-items:center;gap:6px;background:var(--rail);padding:4px 9px;border-radius:8px}.operator-chip img{width:32px;height:32px}
+.composer{width:min(850px,calc(100% - 40px));margin:12px auto 22px;padding:12px 14px 10px;border:1px solid var(--line);border-radius:22px;box-shadow:0 4px 26px #2027380d}.composer textarea{width:100%;padding:6px;border:0;background:white;font:inherit;font-size:16px;line-height:1.5;resize:none;display:block;min-height:36px;max-height:144px}.bar{display:flex;align-items:center;justify-content:space-between;margin-top:10px}.bar button:first-child{color:var(--muted)}.send{width:40px;height:40px;border-radius:50%;background:var(--blue);color:white;font-size:23px}.pending{color:var(--muted);font-size:13px}
+dialog{width:min(460px,calc(100% - 32px));padding:24px;border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 80px #20273828}dialog::backdrop{background:#20273845}dialog h3{margin:0 0 18px}dialog label{display:block;margin:12px 0 4px}dialog select,dialog input{display:block;width:100%;padding:9px;border:1px solid #cdd2da;border-radius:8px;background:white}dialog menu{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding:0;margin:20px 0 0}dialog button{padding:7px 12px;border-radius:8px;background:var(--rail)}#wake-confirm,button[value=model]{background:var(--blue);color:white}[hidden]{display:none!important}
+@media(max-width:700px){main{display:flex;padding:0}section{width:100%;border-radius:0}aside{position:absolute;z-index:2;top:54px;bottom:0;width:min(285px,85vw);background:var(--rail);box-shadow:8px 12px 28px #20273820}.head{gap:10px}.head small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.composer{width:calc(100% - 20px);margin-bottom:10px}.panel{padding:20px 16px}}
+.save-choice{display:flex;align-items:center;gap:8px;padding:8px 10px;color:var(--muted);font-size:13px;cursor:pointer}.save-choice input{accent-color:var(--blue)}#storage-status{color:#923815;padding:0 10px}
+.head h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rename{flex:none;color:var(--muted);font-size:13px}.rename:hover{color:var(--blue)}
+#maa-daily{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#maa-daily button{font-size:13px}
+.game-switch,.panel-actions{display:flex;gap:6px;flex-wrap:wrap}.game-switch{padding:3px;background:#e9ecf1;border-radius:10px}.game-switch button{flex:1;border-radius:8px;padding:7px}.game-switch [aria-pressed=true]{background:#fff;box-shadow:0 1px 5px #18253816;color:#254fbe}.panel-actions button{flex:1}dialog details{margin:12px 0}dialog [role=status]{overflow-wrap:anywhere}.entry-line{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}.entry-line span{overflow-wrap:anywhere}.entry-line a,dialog menu a{color:#305bcc}.head,aside button,dialog button{transition:background-color .16s,color .16s}
+@keyframes workspace-in{from{opacity:.3;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){dialog[open],.panel article:last-child,.panel.entering{animation:workspace-in .18s ease-out}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#log .task-progress:empty{display:none}
+#sessions{display:grid;gap:3px;max-height:42vh;overflow-y:auto;min-width:0}
+.chat-row:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:2px 4px;border-radius:9px;gap:4px}
+.chat-row:has([aria-current="page"]){background:#dce8ee;box-shadow:inset 3px 0 #426578}
+.chat-row .chat-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.chat-row .chat-delete{min-width:44px;min-height:36px;text-align:center;color:#526571;font-size:13px;background:transparent}
+aside .chat-row .chat-delete:hover,aside .chat-row .chat-delete:focus-visible{background:#fae5e5;color:#922a2a}
+.chat-row button:focus-visible{outline:2px solid #396d9a;outline-offset:-2px}
+@media(pointer:coarse){.chat-row button{min-height:44px}}
+</style><link rel="stylesheet" href="/catalog.css"><link rel="stylesheet" href="/gacha.css">
+<main><aside id="chat-sidebar" aria-label="助手侧栏"><div class="brand"><img src="/closure.webp" alt=""><span id="brand-name">可露希尔</span><button type="button" id="close-sidebar" aria-label="关闭侧栏">×</button></div><div class="game-switch" aria-label="选择助手"><button data-game="arknights" aria-pressed="true">罗德岛</button><button data-game="endfield" aria-pressed="false">帝江号</button></div><button class="new" id="new-chat">＋ 新会话</button>
+<div class="group"><h3>会话</h3><input id="chat-filter" type="search" aria-label="搜索对话标题或消息" placeholder="搜索对话" title="搜索标题或消息（Ctrl+K）"><small id="no-matches" hidden>没有匹配的对话</small><div id="sessions"></div><label class="save-choice"><input id="keep-chat" type="checkbox"> 将当前会话保存到本机</label><small id="storage-status" role="status"></small></div>
+<div class="group" data-ark-only><h3>本机工具</h3><button class="wake" id="wake-open">开始唤醒</button><button data-msg="打开明日方舟">打开明日方舟</button><button id="maa-panel">MAA 工作台</button><button data-msg="打开 MAA">打开 MAA</button></div>
+<div class="group" data-ark-only><h3>知识库</h3><button id="knowledge-open">搜索知识库</button><button id="skill-browse">查询干员基建技能</button><button data-msg="MAA 自定义基建里，空数组和缺少字段有什么区别？">MAA 排班协议</button></div>
+<div class="group"><h3>个人工作区</h3><button id="gacha-open" data-ark-only>抽卡记录与分析</button><button id="player-open">角色与养成目标</button><button id="account-open">RIIC 账号与积分</button></div><details class="settings"><summary>本机设置</summary><button id="model-settings">连接真实模型…</button><button id="configure">选择游戏入口…</button><button id="configure-maa">选择 MAA 入口…</button></details></aside>
+<button type="button" class="sidebar-scrim" aria-label="收起侧栏" tabindex="-1" hidden></button><section><div class="head"><button class="toggle" aria-label="展开或收起侧栏" aria-controls="chat-sidebar" aria-expanded="true">◧</button><h1>新会话</h1><button class="rename" id="rename">编辑标题</button><button class="rename" id="delete-chat">删除对话</button><button type="button" id="mode-label" title="切换聊天模式">本地指令模式</button></div>
+<nav aria-label="会话视图"><button id="conversation" aria-pressed="true">对话</button><button id="activity" aria-pressed="false">轨迹</button><button id="latest-message" type="button" hidden>↓ 回到最新</button></nav>
+<div id="log" class="panel" role="log" aria-live="polite"></div><div id="timeline" class="panel" hidden></div>
+<template id="welcome">
+  <div class="welcome">
+    <div class="welcome-id"><span></span>罗德岛 · 本机工作区</div>
+    <h2>博士，今天想先做什么？</h2>
+    <div class="shortcuts">
+      <button type="button" data-open="skill-browse">
+        <svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
+        <span>干员图鉴<small>按设施和技能效果筛选</small></span>
+      </button>
+      <button type="button" data-open="player-open">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
+        <span>角色与养成<small>查看快照、目标和预留材料</small></span>
+      </button>
+      <button type="button" data-open="knowledge-open">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
+        <span>本机知识库<small>检索基建机制和排班协议</small></span>
+      </button>
+      <button type="button" data-open="maa-panel">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3M7 9l3 2-3 2m6 0h4"/></svg>
+        <span>MAA 工作台<small>检查连接、选择任务</small></span>
+      </button>
+      <button type="button" data-open="gacha-open" class="gacha-shortcut">
+        <svg viewBox="0 0 24 24"><path d="M3 3v18h18M8 17v-6m5 6V4m5 13V8"/></svg>
+        <span>抽卡记录与分析<small>导入小黑盒记录，查看卡池统计和六星间隔</small></span>
+      </button>
+    </div>
+  </div>
+</template>
+<form class="composer"><textarea id="chat-input" rows="1" aria-label="给可露希尔发消息" maxlength="500" placeholder="发消息，或输入「开始唤醒」" required></textarea><div class="bar"><button type="button" id="quick-wake">＋ 开始唤醒</button><span class="pending" role="status"></span><button class="send" aria-label="发送">↑</button></div></form></section></main>
+<dialog id="gacha" aria-labelledby="g-title">
+  <header><div><small>罗德岛 · 寻访档案</small><h2 id="g-title">抽卡记录与分析</h2></div><button type="button" data-close aria-label="关闭抽卡分析">×</button></header>
+  <div class="g-body">
+    <div class="g-row">
+      <select id="g-role" aria-label="明日方舟角色"></select>
+      <button id="g-manage">管理角色</button>
+      <button id="g-import" class="primary" aria-controls="g-source">导入小黑盒</button>
+    </div>
+    <p id="g-msg" role="status"></p>
+    <div id="g-source" hidden>
+      <strong>小黑盒 · 明日方舟抽卡记录</strong>
+      <p>在小黑盒「抽卡分析」底部找「数据管理」，导出后粘贴直链，或选择下载的 JSON 文件。</p>
+      <textarea id="g-input" rows="2" autocomplete="off" spellcheck="false" aria-label="小黑盒链接或 JSON" placeholder="粘贴 HTTPS 导出直链或 JSON 内容"></textarea>
+      <div class="g-row">
+        <button id="g-file-btn">选择 JSON 文件</button>
+        <input id="g-file" type="file" accept=".json,application/json" hidden>
+        <span id="g-file-name"></span>
+        <button id="g-check" class="primary">预览导入</button>
+      </div>
+      <p class="g-tip">仅向你提供的直链请求数据，不需要账号密码。文件和链接不会发送给模型。单次最多 16 MB、10 万抽。</p>
+      <div id="g-preview" hidden><div id="g-summary"></div><button id="g-save" class="primary">确认导入</button></div>
+    </div>
+    <div id="g-report" hidden>
+      <div class="g-row g-range"><select id="g-pool" aria-label="按卡池统计"></select><span id="g-period"></span></div>
+      <div id="g-metrics"></div>
+      <div class="g-panels">
+        <div><h3>星级分布</h3><div id="g-stars"></div></div>
+        <div><h3>最近六星</h3><div id="g-latest"></div></div>
+      </div>
+      <div class="g-tabs" role="group" aria-label="记录视图">
+        <button data-tab="pools">卡池统计</button><button data-tab="six">六星时间线</button><button data-tab="top">六星排行</button><button data-tab="all">逐抽明细</button>
+      </div>
+      <div id="g-filters" class="g-row" hidden>
+        <input id="g-search" type="search" aria-label="搜索记录" placeholder="搜索干员或卡池">
+        <select id="g-star" aria-label="按星级筛选"><option value="">全部星级</option></select>
+      </div>
+      <div class="g-scroll"><table id="g-table"></table></div>
+      <div class="g-row g-pages"><span id="g-pages"></span><button id="g-prev">上一页</button><button id="g-next">下一页</button></div>
+      <p class="g-tip">按导出文件的卡池名称合并，时间为北京时间。平均每六星抽数 = 总抽数 ÷ 六星数。间隔只计同名池内两次六星之间的抽数（含本次），首次记为 —。只统计已导入记录，不推算保底或是否抽歪。</p>
+      <button id="g-clear">清空此角色的抽卡记录</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="cloud-panel" aria-labelledby="cloud-title"><h3 id="cloud-title">RIIC 账号与积分</h3>
+<p id="cloud-state" role="status"></p><div class="panel-actions"><button id="cloud-login">使用 RIIC 账号登录</button><button id="cloud-wallet">刷新余额和订单</button><button id="cloud-logout">解绑设备</button></div>
+<div id="wallet-content"></div><p id="cloud-msg" role="status"></p><menu><a href="https://riic.autos/billing" target="_blank" rel="noopener">网站积分中心</a><button data-close>关闭</button></menu></dialog>
+<dialog id="role-panel" aria-labelledby="role-heading"><h3 id="role-heading">角色与养成目标</h3><label>当前角色<select id="role-list"></select></label>
+<details><summary>添加游戏角色</summary><label>区服<select id="role-server"></select></label><label>游戏 UID<input id="role-uid" maxlength="80"></label><button id="role-add">添加角色</button></details>
+<p class="note" id="role-scan-info"></p><div class="panel-actions" id="scan-actions"><button data-scan="OperBox">识别我的干员</button><button data-scan="Depot">识别我的仓库</button></div>
+<div id="goals-list"></div><label>养成目标<input id="goal-title" maxlength="200" placeholder="例如：先把阿米娅升到精二"></label>
+<details id="reserve-editor"><summary>预留材料</summary><label>材料名称或编号<input id="reserve-item"></label><label>数量<input id="reserve-count" type="number" min="1" step="1"></label></details><button id="goal-add">保存目标</button>
+<p id="role-msg" role="status"></p><menu><button id="role-delete">删除此角色档案</button><button data-close>关闭</button></menu></dialog>
+<dialog id="maa-dialog" aria-labelledby="maa-heading"><h3 id="maa-heading">MAA 工作台</h3>
+<p id="maa-status" role="status"></p><button id="maa-connect" type="button">自动连接本机 MAA</button><p id="maa-connect-note" role="status"></p><div id="maa-daily" aria-label="一键长草任务"></div>
+<label>任务<select id="maa-action"></select></label><label id="maa-value-label" hidden>设置值<input id="maa-value" maxlength="200"></label>
+<p class="note">使用 MAA 当前客户端、连接配置和任务设置。寻访会消耗游戏资源。</p>
+<p id="maa-error" role="status"></p><div id="maa-jobs"></div><img id="maa-image" hidden alt="MAA 最近截图" style="max-width:100%">
+<menu><button id="maa-native">打开完整 MAA</button><button id="maa-close">关闭</button><button id="maa-run" disabled>执行所选任务</button></menu></dialog>
+<dialog id="knowledge-dialog" aria-labelledby="knowledge-title"><form><h3 id="knowledge-title">搜索本机知识库</h3><label for="knowledge-term">想查什么？</label><input id="knowledge-term" maxlength="190" placeholder="例如：MAA 排班的空数组" required><menu><button type="button" id="knowledge-cancel">取消</button><button type="submit">搜索</button></menu></form></dialog>
+<dialog id="title-dialog" aria-labelledby="title-label"><form method="dialog"><label id="title-label" for="chat-title">会话标题</label><input id="chat-title" placeholder="留空时使用第一条问题"><menu><button type="button" id="title-cancel">取消</button><button type="submit">保存标题</button></menu></form></dialog>
+<dialog id="delete-dialog" aria-labelledby="delete-label"><h3 id="delete-label">删除对话？</h3><p id="delete-detail"></p><menu><button id="delete-cancel" autofocus>取消</button><button id="delete-confirm">确认删除</button></menu></dialog>
 <dialog id="game-client-dialog"><h3>选择游戏客户端</h3><p>博士，你使用明日方舟官方 PC 端，还是模拟器？</p><p class="note">选择后，请指定对应启动器、模拟器程序或游戏快捷方式。此选择仅保存在本机。</p><menu><button type="button" data-client="official">官方 PC 端</button><button type="button" data-client="emulator">模拟器</button><button type="button" id="game-client-cancel">取消</button></menu></dialog>
-<dialog id="model-dialog"><form method="dialog"><h3>真实模型 · BYOK</h3><label for="model">模型</label><input id="model" value="openai/gpt-5.1" placeholder="provider/model"><label for="base-url">兼容接口地址（可选）</label><input id="base-url" type="url" placeholder="https://api.openai.com/v1"><label for="api-key">API Key</label><input id="api-key" type="password" autocomplete="off" placeholder="已保存时可留空"><p class="note">Key 使用 Windows DPAPI 加密，仅当前 Windows 用户可解密；页面不会回显密钥。</p><menu><button value="clear" type="button" id="model-clear">清除 Key</button><button value="local" type="submit">使用本地模式</button><button value="cancel" type="button" id="model-cancel">取消</button><button value="model" type="submit">保存并连接</button></menu></form></dialog>
-<script>
-const log=document.querySelector("#log"),input=document.querySelector("input"),buttons=document.querySelectorAll("button");
-function add(name,text,user=false,tools=[],results=[],operators=[]){const block=document.createElement("article"),label=document.createElement("small");if(user)block.className="user";label.textContent=name;block.append(label);if(operators.length){const row=document.createElement("div");row.className="operator-row";for(const op of operators){const chip=document.createElement("span"),img=document.createElement("img"),title=document.createElement("span");chip.className="operator-chip";img.src=op.portrait;img.alt="";title.textContent=op.name;chip.append(img,title);row.append(chip);}block.append(row);}block.append(document.createTextNode(text));if(tools.length){const statuses=results.map(item=>item?.result?.status).filter(Boolean);const trace=document.createElement("div");trace.className="trace";trace.textContent="调用工具："+tools.join("、")+(statuses.length?" · 回执："+statuses.join("、"):"");block.append(trace);}log.append(block);log.scrollTop=log.scrollHeight;}
-add("可露希尔","博士，想查哪位干员的基建技能？");
-let busy=false,mode="local",history=[],modelConfigured=false;
-async function send(message){if(busy||!message)return;busy=true;buttons.forEach(b=>b.disabled=true);add("博士",message,true);input.value="";
-try{const body={message,mode};if(mode==="model")Object.assign(body,{history});const res=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const reply=await res.json();add("可露希尔 · "+reply.source,reply.text,false,reply.tools||[],reply.toolResults||[],reply.operators||[]);if(reply.action==="choose_game_client")gameClientDialog.showModal();if(mode==="model"&&res.ok)history.push({role:"user",content:message},{role:"assistant",content:reply.text});}catch{add("连接失败","本地助手没有响应，请检查服务后重试。");}finally{busy=false;buttons.forEach(b=>b.disabled=false);input.focus();}}
+<dialog id="model-dialog"><form method="dialog">
+  <h3>模型设置</h3>
+  <label for="model">模型</label><input id="model" value="openai/gpt-5.1" placeholder="provider/model">
+  <label for="base-url">兼容接口地址（可选）</label><input id="base-url" type="url" placeholder="https://api.openai.com/v1">
+  <label for="api-key">API Key</label><input id="api-key" type="password" autocomplete="off" placeholder="服务商和地址未变时可沿用已保存的密钥">
+  <p class="note">密钥使用 Windows DPAPI 加密。模型服务商会收到问题、近期对话及相关工具结果。</p>
+  <p id="model-note" role="status"></p>
+  <menu><button value="clear" type="button" id="model-clear">清除 Key</button><button value="local" type="button" id="use-local">使用本地模式</button><button value="cancel" type="button" id="model-cancel">取消</button><button value="model" type="submit">保存并启用</button></menu>
+</form></dialog>
+<dialog id="wake-settings"><h3>开始唤醒</h3>
+<label>客户端类型 <select id="wake-client"><option value="">请选择</option><option value="Official">官服</option><option value="Bilibili">B 服</option><option value="txwy">繁中服</option><option value="YoStarEN">国际服</option><option value="YoStarJP">日服</option><option value="YoStarKR">韩服</option></select></label>
+<label>连接配置 <select id="wake-connection" disabled><option value="">请先选择客户端类型</option><option value="PC">明日方舟 PC 端（社区维护）</option><option value="MuMuEmulator12">MuMu 模拟器 12</option></select></label>
+<menu><button id="wake-cancel">取消</button><button id="wake-confirm" disabled>开始唤醒</button></menu></dialog>
+<dialog id="skill-picker" aria-labelledby="skill-title"><header><div><small>罗德岛基建图鉴</small><h2 id="skill-title">博士，想看谁的基建技能？</h2></div><button type="button" aria-label="关闭" onclick="this.closest('dialog').close()">×</button></header><div class="catalog-filters"><input id="skill-search" type="search" aria-label="搜索干员或技能" placeholder="搜索干员名、外号、技能或效果"><select id="skill-room" aria-label="设施"></select><select id="skill-tag" aria-label="技能效果"></select></div><p id="skill-count" role="status"></p><div id="skill-results"></div></dialog>
+<script src="/catalog-ui.js"></script><script>
+const wakeSettings=document.querySelector("#wake-settings"), client=document.querySelector("#wake-client"), connection=document.querySelector("#wake-connection"), confirmWake=document.querySelector("#wake-confirm");
+client.onchange=()=>{connection.disabled=!client.value;connection.value="";connection.options[0].textContent=client.value?"请选择连接配置":"请先选择客户端类型";confirmWake.disabled=true;};
+connection.onchange=()=>{confirmWake.disabled=!connection.value;};
+document.querySelector("#wake-cancel").onclick=()=>wakeSettings.close();
+let wakeDraft=null;
+confirmWake.onclick=()=>{
+  const fromComposer=wakeDraft?.chat===active && wakeDraft.text===input.value;
+  wakeSettings.close();
+  if(compact.matches)setSidebar(false);
+  send("开始唤醒",{client:client.value,connection:connection.value},fromComposer);
+  input.focus({preventScroll:true});
+};
+const log=document.querySelector("#log"),input=document.querySelector("#chat-input");
+function warehouseReply(text){
+  return /^MAA 已回报完成：(?:识别仓库|识别并导出仓库 · (?:csv|markdown|arkplanner|lolicon))$/.test(text)
+    ? "博士！仓库清点完毕，这次找到的材料都在清单里啦！" : null;
+}
+function scanReply(text,operators){
+  if(text.startsWith("MAA 已回报完成：识别干员 · 本次共识别 ") && Array.isArray(operators) && operators.length){
+    return "博士！这次一共找到 "+operators.length+" 名干员，名单给你整理好啦！";
+  }
+  return warehouseReply(text);
+}
+function renderMessage({name,text,user,tools,statuses,operators,exportFiles,receipt,action,task,sources}){
+  const block=document.createElement("article"),label=document.createElement("small");
+  if(user)block.className="user";
+  const reply=user?null:scanReply(text,operators);
+  label.textContent=reply?"可露希尔":name;block.append(label);
+  if(reply)block.append(document.createTextNode(reply));
+  if(operators.length>12)block.append(rosterCard(operators));
+  else if(operators.length){
+    const row=document.createElement("div");row.className="operator-row";
+    for(const op of operators){
+      const chip=document.createElement("span");chip.className="operator-chip";
+      const img=document.createElement("img");img.src="/operator-portrait/"+encodeURIComponent(op.id);img.alt="";img.loading="lazy";img.onerror=()=>{img.onerror=null;if(op.name==="阿米娅")img.src="/operator-portrait/char_002_amiya";else img.hidden=true;};
+      chip.append(img,document.createTextNode(op.name));row.append(chip);
+    }
+    block.append(row);
+  }
+  if(!reply)block.append(document.createTextNode(text));
+  if(receipt?.rows?.length>1){
+    const table=document.createElement("table"),header=table.createTHead().insertRow();
+    for(const title of ["材料","库存"]){const th=document.createElement("th");th.textContent=title;header.append(th);}
+    const body=table.createTBody();
+    for(const item of receipt.rows){
+      const row=body.insertRow(),cell=row.insertCell();
+      if(item.id)cell.append(catalogImage("/item-icons/"+encodeURIComponent(item.id)+".webp",""));
+      cell.append(document.createTextNode(item.name));row.insertCell().textContent=item.count??"本次未读到";
+    }
+    const card=document.createElement("div");card.className="inventory-card";card.append(table);block.append(card);
+  }
+  if(receipt?.inventory)block.append(inventoryCard(receipt.inventory));
+  if(exportFiles){
+    const links=document.createElement("div");
+    links.append("博士，这是结果哦！点一下蓝字就可以下载啦：");
+    for(const [format,content] of Object.entries(exportFiles)){
+      const ext=({csv:"csv",markdown:"md",arkplanner:"json",lolicon:"json"})[format];
+      if(!ext||typeof content!=="string")continue;
+      const a=document.createElement("a");
+      a.href="data:application/octet-stream;charset=utf-8,"+encodeURIComponent(content);
+      a.download="Arknights_Depot_"+format+"."+ext;
+      a.textContent="下载材料清单（"+format.toUpperCase()+"）";
+      a.style.color="#245bd6";links.append(a," ");
+    }
+    block.append(links);
+  }
+  if(receipt){
+    const row=document.createElement("div");
+    if(!exportFiles && receipt.result==="/maa/chat-result/"+receipt.id){
+      row.append("博士，这是结果哦！点一下蓝字就可以下载啦：");
+      const link=document.createElement("a");link.href=receipt.result;
+      link.download="可露希尔-识别结果.json";link.textContent="下载识别结果";link.style.color="#245bd6";row.append(link);
+    }
+    if(receipt.image==="/maa/chat-image/"+receipt.id){
+      const link=document.createElement("a");link.href=receipt.image;link.target="_blank";link.rel="noopener";link.textContent="查看游戏截图";row.append(" ",link);
+    }
+    if(receipt.role && receipt.role===active.role && receipt.save){
+      const save=document.createElement("button");save.type="button";save.textContent="保存识别结果到角色";
+      save.className="message-action";
+      save.onclick=async()=>{
+        const chat=active;save.disabled=true;
+        try{
+          const profile=(await playerApi("roles")).find(item=>item.id===receipt.role);
+          if(chat!==active||chat.role!==receipt.role||!profile)return;
+          if(!confirm("请核对游戏 UID 与 "+profile.uid+" 一致。保存后将更新此角色的识别快照。"))return;
+          await playerApi("saveScan",{role:receipt.role,job:receipt.id});
+          receipt.save=false;receipt.saved=true;save.replaceWith("已保存到角色档案");persist(false,chat);
+        }catch(e){save.textContent=e.message+" 点击重试";}finally{save.disabled=false;}
+      };row.append(" ",save);
+    }
+    if(receipt.saved)row.append(" 已保存到角色档案");
+    if(row.childNodes.length)block.append(row);
+  }
+  if(Array.isArray(sources)&&sources.length){
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    details.className="source-notes";summary.textContent="知识库来源（"+sources.length+"）";details.append(summary);
+    details.open=name?.includes("本机知识库")??false;
+    for(const [index,entry] of sources.entries()){
+      const section=document.createElement("details"),label=document.createElement("summary"),where=document.createElement("small"),excerpt=document.createElement("p");
+      label.textContent=entry.title+(entry.section&&entry.section!==entry.title?" · "+entry.section:"");
+      where.textContent=entry.source+(entry.line?" · 第 "+entry.line+" 行":"");excerpt.textContent=entry.content;
+      section.open=details.open&&index===0;section.append(label,where,excerpt);details.append(section);
+    }
+    block.append(details);
+  }
+  if(actionLabels[action]){
+    const group=document.createElement("div"),button=document.createElement("button");
+    button.type="button";button.className="message-action";button.textContent=actionLabels[action];
+    button.onclick=()=>openChatAction(action,task);group.append(button);block.append(group);
+  }
+  if(tools.length){
+    const trace=document.createElement("div");trace.className="trace";
+    trace.textContent="调用工具："+tools.join("、")+(statuses.length?" · 回执："+statuses.join("、"):"");block.append(trace);
+  }
+  return block;
+}
+const actionLabels={gacha:"打开抽卡分析",gacha_details:"查看抽卡明细",search_kb:"搜索知识库",choose_skill:"选择干员",choose_wake:"选择唤醒配置",choose_game_client:"选择游戏客户端",maa_workbench:"打开 MAA 工作台"};
+async function openChatAction(action,task){
+  if(action==="search_kb")openKnowledgeDialog();
+  else if(action==="gacha"||action==="gacha_details")document.getElementById("gacha-open").click();
+  else if(action==="choose_skill")await openSkillPicker();
+  else if(action==="choose_wake")chooseWake();
+  else if(action==="choose_game_client")gameClientDialog.showModal();
+  else if(action==="maa_workbench")await openMaaPanel(task);
+}
+function historyReply(text,rows){
+  if(!Array.isArray(rows)||rows.length<2)return text;
+  return text+" "+rows.map(row=>row.name+"："+(row.count??"本次未读到")).join("、");
+}
+function appendMessage(chat,message){
+  chat.messages.push(message);
+  if(chat.history.length>12)chat.history.splice(0,chat.history.length-12);
+  if(message.user)updateTitle(chat);
+  if(chat===active){
+    if(chat.messages.length>1)log.classList.remove("is-empty");
+    const follow=message.user || log.scrollHeight-log.scrollTop-log.clientHeight<90;
+    log.append(renderMessage(message));
+    if(follow)log.scrollTop=log.scrollHeight;
+    if(!timeline.hidden)view(true);
+  }
+  if(filter.value)refreshChatList();
+  persist(false,chat);
+}
+function add(name,text,user=false,tools=[],results=[],operators=[],exportFiles,receipt){
+  appendMessage(active,{name,text,user,tools,exportFiles,receipt,
+    operators:operators.map(({id,name})=>({id,name})),statuses:results.map(item=>item?.result?.status).filter(Boolean)});
+}
+let mode="local",history=[],modelConfigured=false;
+const contextModule=import("/chat-context.mjs");
+let wakingChat=null;
+function chatBusy(chat){return !!chat.pending||wakingChat===chat;}
+function chooseWake(draft=null){
+  if(wakingChat)return;
+  wakeDraft=draft;client.value="";client.onchange();
+  if(!wakeSettings.open)wakeSettings.showModal();
+  client.focus();
+}
+function resizeInput(){
+  input.style.height="auto";input.style.height=Math.min(input.scrollHeight,144)+"px";
+}
+function syncComposer(){
+  document.querySelector(".pending").textContent=active.pending||(wakingChat===active?"唤醒中，可继续发送":"");
+  document.querySelector(".send").disabled=!!active.pending||!input.value.trim();
+  document.querySelector("#quick-wake").disabled=document.querySelector("#wake-open").disabled=!!wakingChat||!!active.pending;
+  document.querySelector("#delete-chat").disabled=chatBusy(active);
+  active.removeButton.disabled=chatBusy(active);
+}
+async function send(message,wake,fromComposer=false){
+  const chat=active;
+  if(chat.pending||!message||(wake&&wakingChat))return;
+  if(chat.game!=="endfield" && !wake && /^(?:请|帮我|请帮我)?(?:MAA\s*)?开始唤醒[！!。]?$/i.test(message.trim())){
+    if(wakingChat){add("可露希尔","唤醒正在进行中，可以继续发其他指令。");return;}
+    chooseWake(fromComposer?{chat,text:input.value}:null);return;
+  }
+  const body={message,mode,wake,game:chat.game,role:chat.role,inventoryContext:chat.inventoryContext,chatJob:chat.job?.id};
+  if(fromComposer){input.value="";chat.draft="";resizeInput();}
+  // A wake receipt may arrive while an unrelated chat request is still in flight.
+  if(wake)wakingChat=chat;
+  else chat.pending="正在处理…";
+  try{
+    chat.row.classList.add("awaiting");view(false);syncComposer();add(chat.game==="endfield"?"管理员":"博士",message,true);
+    if(!wake&&body.mode==="model")body.history=(await contextModule).modelHistory(chat.history);
+    const res=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const reply=await res.json().catch(()=>({source:"请求失败",text:"服务返回异常（HTTP "+res.status+"）。请检查本机服务。"}));
+    if(reply.inventoryContext)chat.inventoryContext=reply.inventoryContext;
+    if(Object.hasOwn(reply,"job")){chat.job=reply.job;if(!chat.job)drawMonitor(chat);}
+    if(res.ok&&!reply.action?.startsWith("gacha"))chat.history.push({role:"user",content:message},{role:"assistant",content:historyReply(reply.text,reply.rows)});
+    appendMessage(chat,{name:(chat.game==="endfield"?"帝江号":"可露希尔")+" · "+(reply.source||"本机助手"),
+      text:reply.text||reply.error||"没有收到任务回执。",user:false,tools:reply.tools||[],
+      statuses:(reply.toolResults||[]).map(item=>item?.result?.status).filter(Boolean),
+      operators:(reply.operators||[]).map(({id,name})=>({id,name})),
+      exportFiles:reply.exportFiles,receipt:reply.rows||reply.inventory?{rows:reply.rows,inventory:reply.inventory}:undefined,
+      action:reply.action,task:reply.task,sources:reply.sources});
+    if(reply.action && reply.action!=="gacha_details" && chat===active && !document.querySelector("dialog[open]"))await openChatAction(reply.action,reply.task);
+  }catch{
+    appendMessage(chat,{name:"连接失败",text:"没有收到本地助手的回复，请检查服务。",user:false,tools:[],statuses:[],operators:[]});
+  }finally{
+    if(wake)wakingChat=null;
+    else chat.pending="";
+    chat.row.classList.toggle("awaiting",chatBusy(chat));chat.removeButton.disabled=chatBusy(chat);
+    if(chat===active||wake)syncComposer();
+    monitorTask(chat);
+  }
+}
 const dialog=document.querySelector("#model-dialog"),modelInput=document.querySelector("#model"),baseInput=document.querySelector("#base-url"),keyInput=document.querySelector("#api-key");
-function showMode(){document.querySelector("#mode-label").textContent=mode==="model"?"● 真实模型模式 · "+modelInput.value.trim():"● 本地指令模式";document.querySelector("#model-settings").textContent=modelConfigured?"更换模型…":"连接真实模型…";}
-async function restoreModel(){try{const r=await fetch("/model-settings"),s=await r.json();if(s.configured){modelConfigured=true;mode="model";modelInput.value=s.model;baseInput.value=s.baseURL||"";showMode();}}catch{}}
-document.querySelector("#model-settings").onclick=()=>dialog.showModal();document.querySelector("#model-cancel").onclick=()=>dialog.close();
-dialog.querySelector("form").onsubmit=async e=>{e.preventDefault();const choice=e.submitter.value;if(choice==="model"){const r=await fetch("/model-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:modelInput.value.trim(),baseURL:baseInput.value.trim(),apiKey:keyInput.value.trim()})});if(!r.ok){keyInput.focus();return;}modelConfigured=true;mode="model";history=[];keyInput.value="";showMode();}else{mode="local";history=[];showMode();}dialog.close();};
-document.querySelector("#model-clear").onclick=async()=>{await fetch("/model-settings",{method:"DELETE",headers:{"Content-Type":"application/json"},body:"{}"});modelConfigured=false;mode="local";history=[];keyInput.value="";showMode();dialog.close();add("本机设置","已清除保存的模型密钥。");};
+function showMode(){const badge=document.querySelector("#mode-label");badge.textContent=mode==="model"?(modelInput.value.trim().split("/").pop()||"模型模式"):"本地模式";badge.title=(mode==="model"?modelInput.value.trim():"本地指令模式")+" · 点击切换";document.querySelector("#model-settings").textContent=modelConfigured?"更换模型…":"连接真实模型…";}
+let savedModel={model:modelInput.value,baseURL:""};
+async function restoreModel(){
+  try{
+    const r=await fetch("/model-settings"),s=await r.json();
+    if(s.configured){
+      modelConfigured=true;mode=preferredMode()==="local"?"local":"model";
+      savedModel=s;
+      if(!dialog.open){modelInput.value=s.model;baseInput.value=s.baseURL||"";}
+    }
+  }finally{showMode();}
+}
+function preferredMode(){try{return localStorage.getItem("closure.mode");}catch{return null;}}
+function chooseMode(value){
+  mode=value;try{localStorage.setItem("closure.mode",value);}catch{}
+  showMode();
+}
+function openModelSettings(){
+  document.querySelector("#model-note").textContent="";dialog.showModal();
+}
+document.querySelector("#model-settings").onclick=openModelSettings;
+document.querySelector("#mode-label").onclick=openModelSettings;
+document.querySelector("#model-cancel").onclick=()=>dialog.close();
+document.querySelector("#use-local").onclick=()=>{chooseMode("local");dialog.close();};
+dialog.addEventListener("close",()=>{
+  keyInput.value="";modelInput.value=savedModel.model;baseInput.value=savedModel.baseURL||"";
+});
+dialog.querySelector("form").onsubmit=async e=>{
+  e.preventDefault();
+  const button=e.submitter;if(!button||button.disabled)return;
+  button.disabled=true;
+  try{
+    const r=await fetch("/model-settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:modelInput.value.trim(),baseURL:baseInput.value.trim(),apiKey:keyInput.value.trim()})});
+    if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||"模型设置未保存，请检查模型名、接口地址和密钥。");
+    savedModel=await r.json();modelInput.value=savedModel.model;
+    modelConfigured=true;chooseMode("model");dialog.close();
+  }catch(error){document.querySelector("#model-note").textContent=error.message;}
+  finally{button.disabled=false;}
+};
+document.querySelector("#model-clear").onclick=async e=>{
+  const button=e.currentTarget;button.disabled=true;
+  try{
+    const r=await fetch("/model-settings",{method:"DELETE",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(!r.ok)throw Error("清除失败，原模型设置仍可重试。");
+    savedModel={model:modelInput.defaultValue,baseURL:""};
+    modelConfigured=false;chooseMode("local");dialog.close();add("本机设置","已清除保存的模型密钥。");
+  }catch(error){document.querySelector("#model-note").textContent=error.message;}
+  finally{button.disabled=false;}
+};
 const gameClientDialog=document.querySelector("#game-client-dialog");
 document.querySelector("#configure").onclick=()=>gameClientDialog.showModal();
 document.querySelector("#game-client-cancel").onclick=()=>gameClientDialog.close();
 document.querySelectorAll("[data-client]").forEach(button=>button.onclick=async()=>{const kind=button.dataset.client;gameClientDialog.close();button.disabled=true;try{const r=await fetch("/game-entry/"+kind,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error();const{entry}=await r.json();if(entry)add("本机设置",(kind==="official"?"官方 PC 端":"模拟器")+"入口已保存："+entry);}catch{add("设置失败","请选择本机有效的 .exe 或 .lnk 文件。");}finally{button.disabled=false;}});
 document.querySelector("#configure-maa").onclick=async e=>{const button=e.currentTarget;button.disabled=true;try{const r=await fetch("/maa-entry",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error();const{entry}=await r.json();if(entry)add("本机设置","MAA 入口已保存："+entry);}catch{add("设置失败","请选择本机有效的 MAA .exe 或 .lnk 文件。");}finally{button.disabled=false;}};
-document.querySelector("form").onsubmit=e=>{e.preventDefault();send(input.value.trim());};document.querySelectorAll("[data-msg]").forEach(b=>b.onclick=()=>send(b.dataset.msg));
-restoreModel();
-</script></html>
+document.querySelector("#skill-browse").onclick=openSkillPicker;document.querySelector(".composer").onsubmit=e=>{e.preventDefault();send(input.value.trim(),undefined,true);};document.querySelectorAll("[data-msg]").forEach(b=>b.onclick=()=>send(b.dataset.msg));
+const main=document.querySelector("main"),sessions=document.querySelector("#sessions"),heading=document.querySelector("h1");
+const timeline=document.querySelector("#timeline"),conversation=document.querySelector("#conversation"),activity=document.querySelector("#activity");
+const latest=document.querySelector("#latest-message");
+function syncLatest(){
+  latest.hidden=log.hidden || log.scrollHeight-log.scrollTop-log.clientHeight<90;
+}
+log.addEventListener("scroll",syncLatest,{passive:true});
+latest.onclick=()=>{log.scrollTop=log.scrollHeight;syncLatest();input.focus({preventScroll:true});};
+function view(trace){
+  log.hidden=trace;timeline.hidden=!trace;syncLatest();
+  const panel=trace?timeline:log;panel.classList.remove("entering");requestAnimationFrame(()=>panel.classList.add("entering"));
+  conversation.setAttribute("aria-pressed",String(!trace));activity.setAttribute("aria-pressed",String(trace));
+  if(trace){
+    timeline.replaceChildren();
+    active.messages.forEach((message,index)=>{
+      if(message.user || !(message.tools?.length || message.receipt?.id || /StartUp|本机游戏查询|本机仓库查询|仓库快照|执行失败|连接失败/.test(message.name)))return;
+      const row=document.createElement("article"),source=document.createElement("small"),body=document.createElement("p");
+      source.textContent=message.name;body.textContent=historyReply(message.text,message.receipt?.rows);
+      row.append(source,body);
+      if(message.tools?.length){
+        const traceLine=document.createElement("p");traceLine.className="trace";
+        traceLine.textContent=[message.tools.join("、"),message.statuses?.join("、")].filter(Boolean).join(" · ");row.append(traceLine);
+      }
+      const locate=document.createElement("button");locate.type="button";locate.className="message-action";locate.textContent="回到这条消息";
+      locate.onclick=()=>{view(false);const original=log.querySelectorAll("article")[index];if(original){original.tabIndex=-1;original.focus({preventScroll:true});original.scrollIntoView({block:"center"});}};
+      row.append(locate);timeline.append(row);
+    });
+    if(!timeline.children.length)timeline.textContent="本次会话暂无工具回执。";
+  }
+}
+conversation.onclick=()=>view(false);activity.onclick=()=>view(true);
+const prefix="closure.chat.v1.",keep=document.querySelector("#keep-chat"),storageStatus=document.querySelector("#storage-status");
+let active;
+const chatByRow=new WeakMap(),filter=document.querySelector("#chat-filter");
+function refreshChatList(){
+  const term=filter.value.trim().toLocaleLowerCase();let visible=0;
+  for(const row of sessions.children){
+    const chat=chatByRow.get(row);
+    const matches=chat.game===active.game && (!term || chat.button.title.toLocaleLowerCase().includes(term) ||
+      chat.messages.some(m=>m.text.toLocaleLowerCase().includes(term)));
+    row.hidden=!matches;if(matches)visible++;
+  }
+  document.querySelector("#no-matches").hidden=!term||visible>0;
+}
+filter.oninput=refreshChatList;
+function rememberSelection(){
+  try{
+    if(active.saved)sessionStorage.setItem("closure.selected.v1",active.id);
+    else sessionStorage.removeItem("closure.selected.v1");
+  }catch{}
+}
+function persist(enable=false,chat=active){
+  if(!chat.saved&&!enable)return;
+  const key=prefix+chat.id;
+  try{
+    if(!enable&&localStorage.getItem(key)!==chat.snapshot){
+      chat.saved=false;chat.snapshot=null;chat.id=crypto.randomUUID();
+      if(chat===active){
+        keep.checked=false;rememberSelection();
+        storageStatus.textContent="本机副本已在其他窗口更改。勾选可将当前对话另存。";
+      }
+      return;
+    }
+    const job=chat.job?.shownInChat?{id:chat.job.id,status:chat.job.status,shownInChat:true}:chat.job;
+    const snapshot=JSON.stringify({title:chat.button.title,customTitle:chat.customTitle,job,inventoryContext:chat.inventoryContext,game:chat.game,role:chat.role,messages:chat.messages,history:chat.history,draft:chat.draft||"",updated:Date.now()});
+    localStorage.setItem(key,snapshot);chat.snapshot=snapshot;chat.saved=true;
+    if(chat===active){storageStatus.textContent="";rememberSelection();}
+  }catch{if(chat===active)storageStatus.textContent="保存失败，请检查浏览器存储权限或剩余空间。";}
+  if(chat===active)keep.checked=chat.saved;
+}
+function flushDraft(chat){
+  if(!chat?.draftTimer)return;
+  clearTimeout(chat.draftTimer);chat.draftTimer=null;persist(false,chat);
+}
+input.addEventListener("input",()=>{
+  const chat=active;chat.draft=input.value;resizeInput();syncComposer();
+  if(chat.saved){clearTimeout(chat.draftTimer);chat.draftTimer=setTimeout(()=>flushDraft(chat),300);}
+});
+window.addEventListener("pagehide",()=>flushDraft(active));
+let composing=false;
+input.addEventListener("compositionstart",()=>{composing=true;});
+input.addEventListener("compositionend",()=>{composing=false;});
+input.addEventListener("keydown",event=>{
+  if(event.key==="Enter" && !event.shiftKey && !event.isComposing && !composing && event.keyCode!==229){
+    event.preventDefault();if(!event.repeat)input.form.requestSubmit();
+  }
+});
+keep.onchange=()=>{
+  if(keep.checked){persist(true);return;}
+  try{
+    localStorage.removeItem(prefix+active.id);active.saved=false;active.snapshot=null;rememberSelection();
+    storageStatus.textContent="已移除本机副本，当前页面仍可继续聊。";
+  }catch{keep.checked=true;storageStatus.textContent="移除本机副本失败。";}
+};
+const kbDialog=document.querySelector("#knowledge-dialog"),kbTerm=document.querySelector("#knowledge-term");
+function openKnowledgeDialog(){if(!kbDialog.open)kbDialog.showModal();kbTerm.focus();kbTerm.select();}
+document.querySelector("#knowledge-open").onclick=openKnowledgeDialog;
+document.querySelector("#knowledge-cancel").onclick=()=>kbDialog.close();
+kbDialog.querySelector("form").onsubmit=e=>{
+  e.preventDefault();if(!kbTerm.value.trim()||active.pending)return;
+  kbDialog.close();if(compact.matches)setSidebar(false);send("查知识库 "+kbTerm.value.trim());
+};
+function defaultTitle(chat){
+  return chat.messages.find(message=>message.user)?.text.trim()||"新会话";
+}
+function updateTitle(chat){
+  const title=chat.customTitle||defaultTitle(chat);
+  chat.button.textContent=title;chat.button.title=title;chat.removeButton.setAttribute("aria-label","删除对话「"+title+"」");
+  if(chat===active){heading.textContent=title;heading.title=title;}
+}
+const titleDialog=document.querySelector("#title-dialog"),titleField=document.querySelector("#chat-title");
+const deleteDialog=document.querySelector("#delete-dialog");
+let deleteTarget;
+function askDelete(chat){
+  if(chatBusy(chat))return;
+  document.querySelector("#delete-detail").textContent="将删除「"+chat.button.title+"」的聊天记录。"
+    +(chat.saved?"本机保存的副本也会删除。":"")+(chat.job?.status==="running"?"正在执行的游戏任务会继续。":"");
+  deleteTarget=chat;deleteDialog.showModal();
+}
+document.querySelector("#delete-chat").onclick=()=>askDelete(active);
+document.querySelector("#delete-cancel").onclick=()=>deleteDialog.close();
+document.querySelector("#delete-confirm").onclick=()=>{
+  const chat=deleteTarget;
+  try{if(chat.saved)localStorage.removeItem(prefix+chat.id);}
+  catch{document.querySelector("#delete-detail").textContent="本机副本删除失败，请检查浏览器存储权限后重试。";return;}
+  deleteDialog.close();chat.row.remove();chat.saved=false;
+  if(chat!==active){refreshChatList();active.button.focus();storageStatus.textContent="已删除对话。";return;}
+  const next=Array.from(sessions.children).find(button=>button.dataset.scope===chat.game);
+  if(next)next.querySelector(".chat-name").click();else selectChat(makeChat(crypto.randomUUID(),{game:chat.game,role:chat.role}));
+  active.button.focus();storageStatus.textContent="已删除对话。";
+};
+document.querySelector("#rename").onclick=()=>{
+  titleField.value=active.customTitle;
+  titleField.placeholder=active.messages.some(message=>message.user)?defaultTitle(active):"留空时使用第一条问题";
+  titleDialog.showModal();titleField.focus();titleField.select();
+};
+document.querySelector("#title-cancel").onclick=()=>titleDialog.close();
+titleDialog.querySelector("form").onsubmit=event=>{
+  event.preventDefault();active.customTitle=titleField.value.trim();
+  updateTitle(active);persist();titleDialog.close();
+};
+function showWelcome(chat){
+  const empty=chat.messages.length===1&&!chat.messages[0].user&&!chat.messages[0].receipt;
+  log.classList.toggle("is-empty",empty);
+  if(!empty)return;
+  const welcome=document.querySelector("#welcome").content.firstElementChild.cloneNode(true);
+  if(chat.game==="endfield"){
+    welcome.querySelector(".gacha-shortcut").remove();
+    welcome.querySelector(".welcome-id").lastChild.textContent="帝江号 · 本机工作区";
+    welcome.querySelector("h2").textContent="管理员，今天想了解什么？";
+    const questions=[["干员技能","黎风有哪些基建技能？"],["设施分配","谁适合总控中枢？"],["武器图鉴","工业零点一是几星武器？"]];
+    const buttons=welcome.querySelectorAll("button");
+    buttons[1].querySelector("small").textContent="管理角色和养成目标";
+    [buttons[0],buttons[2],buttons[3]].forEach((button,i)=>{
+      const [title,question]=questions[i];
+      button.removeAttribute("data-open");
+      const detail=document.createElement("small");detail.textContent=question;
+      button.querySelector("span").replaceChildren(title,detail);
+      button.onclick=()=>send(question);
+    });
+  }
+  for(const button of welcome.querySelectorAll("[data-open]"))
+    button.onclick=()=>document.getElementById(button.dataset.open).click();
+  log.prepend(welcome);
+}
+function selectChat(chat){
+  if(active){if(!log.hidden)active.readPosition=log.scrollHeight-log.scrollTop-log.clientHeight<90?null:log.scrollTop;active.draft=input.value;flushDraft(active);active.button.classList.remove("selected");active.button.removeAttribute("aria-current");if(active.game!==chat.game)filter.value="";}
+  active=chat;input.value=chat.draft||"";document.body.dataset.game=chat.game;
+  for(const b of document.querySelectorAll("[data-game]"))if(b.tagName==="BUTTON")b.setAttribute("aria-pressed",String(b.dataset.game===chat.game));
+  for(const el of document.querySelectorAll("[data-ark-only],#quick-wake"))el.hidden=chat.game==="endfield";
+  refreshChatList();rememberSelection();
+  document.querySelector("#brand-name").textContent=chat.game==="endfield"?"帝江号助手":"可露希尔";
+  input.placeholder=chat.game==="endfield"?"问帝江号助手，例如「黎风适合哪个设施？」":"发消息，或输入「开始唤醒」";
+  history=chat.history;log.replaceChildren(...chat.messages.map(renderMessage));
+  input.setAttribute("aria-label",chat.game==="endfield"?"给帝江号助手发消息":"给可露希尔发消息");
+  chat.button.setAttribute("aria-current","page");chat.button.classList.add("selected");updateTitle(chat);keep.checked=chat.saved;
+  storageStatus.textContent="";
+  if(!chat.messages.length)add(chat.game==="endfield"?"帝江号助手":"可露希尔",chat.game==="endfield"?"管理员，要查看哪位干员或哪间设施？":"博士，想查哪位干员，还是开始唤醒？");
+  showWelcome(chat);syncComposer();resizeInput();view(false);drawMonitor(chat);
+  log.scrollTop=chat.readPosition??(log.classList.contains("is-empty")?0:log.scrollHeight);syncLatest();
+}
+function makeChat(id=crypto.randomUUID(),data={},snapshot=null){
+  const button=document.createElement("button");button.textContent=data.title||"新会话";
+  const row=document.createElement("div"),removeButton=document.createElement("button");
+  row.className="chat-row";button.className="chat-name";removeButton.className="chat-delete";removeButton.textContent="删除";
+  row.append(button,removeButton);
+  const chat={id,button,row,removeButton,game:data.game==="endfield"?"endfield":"arknights",role:data.role||null,inventoryContext:data.inventoryContext,job:data.job,customTitle:typeof data.customTitle==="string"?data.customTitle:"",history:data.history||[],messages:data.messages||[],saved:snapshot!==null,snapshot};
+  chat.draft=typeof data.draft==="string"?data.draft.slice(0,500):"";
+  chat.history=chat.history.slice(-12);
+  row.dataset.scope=chat.game;chatByRow.set(row,chat);removeButton.onclick=()=>askDelete(chat);updateTitle(chat);sessions.prepend(row);button.onclick=()=>{
+    selectChat(chat);
+    if(matchMedia("(max-width:700px)").matches)setSidebar(false);
+  };
+  if(chat.job)monitorTask(chat);
+  return chat;
+}
+document.querySelector("#new-chat").onclick=()=>{filter.value="";selectChat(makeChat(crypto.randomUUID(),{game:active.game,role:active.role}));if(compact.matches)setSidebar(false);input.focus();};
+function storedChat(snapshot){
+  try{
+    const data=JSON.parse(snapshot);
+    return data&&Array.isArray(data.history)&&Array.isArray(data.messages)&&data.messages.every(m=>
+      m&&typeof m.text==="string"&&Array.isArray(m.operators)&&m.operators.every(op=>op&&typeof op.name==="string")&&Array.isArray(m.tools)&&Array.isArray(m.statuses))?data:null;
+  }catch{return null;}
+}
+function restoreChats(){
+  const saved=[];let unavailable=false;
+  try{
+    for(const key of Object.keys(localStorage).filter(k=>k.startsWith(prefix))){
+      const snapshot=localStorage.getItem(key),data=storedChat(snapshot);
+      if(data)saved.push({key,data,snapshot});
+    }
+  }catch{unavailable=true;}
+  let latest,selected,selectedId;
+  try{selectedId=sessionStorage.getItem("closure.selected.v1");}catch{}
+  for(const {key,data,snapshot} of saved.sort((a,b)=>a.data.updated-b.data.updated)){
+    latest=makeChat(key.slice(prefix.length),data,snapshot);
+    if(latest.id===selectedId)selected=latest;
+  }
+  selectChat(selected||latest||makeChat());if(unavailable)storageStatus.textContent="浏览器本地存储不可用。";
+}
+function otherWindowUpdate(key,value){
+  const id=key.slice(prefix.length),chat=Array.from(sessions.children,el=>chatByRow.get(el)).find(c=>c.id===id&&c.saved);
+  const data=value===null?null:storedChat(value);
+  if(value!==null&&!data)return;
+  if(!chat){if(data)makeChat(id,data,value);refreshChatList();return;}
+  if(chat.snapshot===value)return;
+  if(chat===deleteTarget&&deleteDialog.open)deleteDialog.close();
+  if(chat===active&&titleDialog.open)titleDialog.close();
+  const hasPendingEdits=chatBusy(chat)||chat.draftTimer;
+  if(hasPendingEdits){
+    clearTimeout(chat.draftTimer);chat.draftTimer=null;chat.saved=false;chat.snapshot=null;chat.id=crypto.randomUUID();
+    if(data)makeChat(id,data,value);
+    if(chat===active){
+      keep.checked=false;rememberSelection();
+      storageStatus.textContent="另一窗口已更改本机会话。你的输入保留在本页，勾选可另存。";
+    }
+  }else if(!data){
+    chat.row.remove();chat.saved=false;
+    if(chat===active){
+      const next=Array.from(sessions.children,el=>chatByRow.get(el)).find(c=>c.game===chat.game);
+      selectChat(next||makeChat(crypto.randomUUID(),{game:chat.game,role:chat.role}));
+      storageStatus.textContent="另一窗口已移除这条本机会话。";
+    }
+  }else{
+    const wasActive=chat===active;
+    Object.assign(chat,{snapshot:value,customTitle:data.customTitle||"",history:data.history,messages:data.messages,
+      role:data.role||null,inventoryContext:data.inventoryContext,job:data.job,draft:data.draft||""});
+    updateTitle(chat);
+    if(wasActive){input.value=chat.draft;selectChat(chat);}
+    monitorTask(chat);
+  }
+  refreshChatList();
+}
+window.addEventListener("storage",event=>{
+  if(event.storageArea!==localStorage)return;
+  if(event.key?.startsWith(prefix)){
+    if(localStorage.getItem(event.key)===event.newValue)otherWindowUpdate(event.key,event.newValue);
+  }else if(event.key===null){
+    for(const row of Array.from(sessions.children)){
+      const chat=chatByRow.get(row);if(chat.saved&&!localStorage.getItem(prefix+chat.id))otherWindowUpdate(prefix+chat.id,null);
+    }
+  }
+});
+document.querySelectorAll("button[data-game]").forEach(b=>b.onclick=()=>{
+  if(active.game===b.dataset.game)return;
+  const saved=Array.from(sessions.children).find(item=>item.dataset.scope===b.dataset.game);
+  if(saved)saved.querySelector(".chat-name").click();else selectChat(makeChat(crypto.randomUUID(),{game:b.dataset.game}));
+  if(compact.matches)setSidebar(false);
+});
+const compact=matchMedia("(max-width:700px)"),toggle=document.querySelector(".toggle"),scrim=document.querySelector(".sidebar-scrim");
+function setSidebar(open){
+  main.classList.toggle("collapsed",!open);toggle.setAttribute("aria-expanded",String(open));
+  scrim.hidden=!open||!compact.matches;
+  document.querySelector("#chat-sidebar").inert=!open;
+  document.querySelector("main > section").inert=open&&compact.matches;
+}
+toggle.onclick=()=>{setSidebar(main.classList.contains("collapsed"));if(compact.matches&&!scrim.hidden)document.querySelector("#close-sidebar").focus();};
+document.querySelector("#close-sidebar").onclick=()=>{setSidebar(false);toggle.focus();};
+scrim.onclick=()=>{setSidebar(false);toggle.focus();};
+compact.addEventListener("change",()=>setSidebar(!compact.matches));
+setSidebar(!compact.matches);
+document.addEventListener("keydown",e=>{
+  if(e.isComposing||document.querySelector("dialog[open]"))return;
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==="k"){
+    e.preventDefault();setSidebar(true);filter.focus();filter.select();
+  }else if(e.key==="Escape"&&document.activeElement===filter&&filter.value){
+    e.preventDefault();filter.value="";refreshChatList();
+  }else if(e.key==="Escape"&&compact.matches&&!main.classList.contains("collapsed")){
+    setSidebar(false);toggle.focus();
+  }else if(["ArrowDown","ArrowUp"].includes(e.key)&&(document.activeElement===filter||document.activeElement?.matches(".chat-name"))){
+    const choices=Array.from(sessions.querySelectorAll(".chat-row:not([hidden]) .chat-name"));
+    if(!choices.length)return;
+    const index=choices.indexOf(document.activeElement);
+    const next=index<0?(e.key==="ArrowDown"?0:choices.length-1):Math.max(0,Math.min(choices.length-1,index+(e.key==="ArrowDown"?1:-1)));
+    e.preventDefault();choices[next].focus();
+  }else if(e.key==="Enter"&&document.activeElement===filter){
+    const first=sessions.querySelector(".chat-row:not([hidden]) .chat-name");
+    if(first){e.preventDefault();first.click();input.focus();}
+  }
+});
+document.querySelector("#wake-open").onclick=document.querySelector("#quick-wake").onclick=()=>chooseWake();
+if(location.hash==="#wake")chooseWake();
+const maaDialog=document.querySelector("#maa-dialog"),maaAction=document.querySelector("#maa-action"),maaRun=document.querySelector("#maa-run");
+const maaError=document.querySelector("#maa-error");
+let maaTimer,maaSending=false;
+async function refreshMaa(){
+  const response=await fetch("/maa/state");
+  if(!response.ok)throw Error("请使用已更新的本机服务。");
+  const state=await response.json();
+  if(!maaAction.options.length)for(const [value,label] of Object.entries(state.actions))maaAction.add(new Option(label,value));
+  const daily=document.querySelector("#maa-daily");
+  if(!daily.children.length){
+    for(const key of ["LinkStart-WakeUp","LinkStart-Recruiting","LinkStart-Base","Native-Combat","Native-Remaining","LinkStart-Mall","LinkStart-Mission","LinkStart-AutoRoguelike","Native-Update"]){
+      const button=document.createElement("button");button.textContent=state.actions[key];button.type="button";
+      button.onclick=()=>{maaAction.value=key;maaAction.onchange();};daily.append(button);
+    }
+  }
+  document.querySelector("#maa-status").textContent=state.online?"本机 MAA 已连接":"等待本机 MAA 连接";
+  const note=document.querySelector("#maa-connect-note");
+  if(state.online)note.textContent="";
+  else if(state.connectionNote)note.textContent=state.connectionNote;
+  maaRun.disabled=!state.online||maaSending;
+  const jobs=document.querySelector("#maa-jobs");jobs.replaceChildren();
+  for(const job of state.jobs.slice(0,8)){
+    const row=document.createElement("p");row.textContent=state.actions[job.type]+" · "+({SUCCESS:"MAA 已回报成功",FAILED:"MAA 已回报失败"}[job.status]||job.status)+(job.note?" · "+job.note:"");jobs.append(row);
+  }
+  const img=document.querySelector("#maa-image");
+  if(state.imageId&&img.dataset.id!==state.imageId){img.dataset.id=state.imageId;img.src="/maa/screenshot?id="+encodeURIComponent(state.imageId);img.hidden=false;}
+  else if(!state.imageId){img.hidden=true;img.removeAttribute("src");delete img.dataset.id;}
+}
+function maaFailure(e){maaRun.disabled=true;maaError.textContent=e.message;}
+async function openMaaPanel(task){
+  maaDialog.showModal();maaError.textContent="";
+
+  try{await refreshMaa();if(task)maaAction.value=task;maaAction.onchange();}catch(e){maaFailure(e);}
+  if(maaDialog.open)maaTimer=setInterval(()=>refreshMaa().catch(maaFailure),2500);
+}
+document.querySelector("#maa-connect").onclick=async e=>{
+  const button=e.currentTarget,note=document.querySelector("#maa-connect-note");button.disabled=true;note.textContent="正在配置 MAA…";
+  try{const r=await fetch("/maa/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});const data=await r.json();note.textContent=data.message||data.error;await refreshMaa();}
+  catch{note.textContent="连接失败，请重试。";}finally{button.disabled=false;}
+};
+maaAction.onchange=()=>{document.querySelector("#maa-value-label").hidden=!maaAction.value.startsWith("Settings-");};
+document.querySelector("#maa-panel").onclick=()=>openMaaPanel();
+document.querySelector("#maa-close").onclick=()=>maaDialog.close();
+maaDialog.onclose=()=>clearInterval(maaTimer);
+document.querySelector("#maa-native").onclick=()=>{maaDialog.close();send("打开 MAA");};
+maaRun.onclick=async()=>{
+  if(maaAction.value.startsWith("Toolbox-Gacha")&&!confirm("“"+maaAction.selectedOptions[0].text+"”会消耗当前游戏账号的寻访资源。确认现在执行？"))return;
+  maaSending=true;maaRun.disabled=true;maaError.textContent="";
+  try{
+    const r=await fetch("/maa/queue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:maaAction.value,params:maaAction.value.startsWith("Settings-")?document.querySelector("#maa-value").value:""})});
+    const data=await r.json();if(!r.ok)throw Error(data.error);if(data.message)maaError.textContent=data.message;
+  }catch(e){maaError.textContent=e.message;}finally{maaSending=false;await refreshMaa().catch(maaFailure);}
+};
+const monitor=document.createElement("div");monitor.className="note task-progress";monitor.setAttribute("role","group");monitor.setAttribute("aria-label","当前任务");
+let monitorKey="";
+function drawMonitor(chat){
+  if(chat!==active)return;
+  const job=chat.job;
+  if(!job||!["ready","running"].includes(job.status)){monitor.remove();monitorKey="";return;}
+  const key=JSON.stringify([job.id,job.status,job.text,!!chat.pending]);
+  if(key===monitorKey&&monitor.parentNode===log)return;
+  const follow=log.scrollHeight-log.clientHeight-log.scrollTop<90;
+  const focus=monitor.contains(document.activeElement)?document.activeElement.textContent:null;
+  const label=job.status==="ready"&&job.summary?"待执行 · "+job.summary:job.text;
+  monitorKey=key;monitor.replaceChildren(document.createTextNode(label+" "));log.append(monitor);
+  for(const word of job.status==="ready"?["执行","取消"]:["停止"]){
+    const button=document.createElement("button");button.type="button";button.textContent=word;
+    button.disabled=!!chat.pending;button.onclick=()=>send(word);monitor.append(button);
+    if(focus===word)button.focus({preventScroll:true});
+  }
+  if(follow)log.scrollTop=log.scrollHeight;
+}
+async function updateChatJob(chat){
+  const job=chat.job;
+  if(!job||job.shownInChat||chat.polling)return;
+  if(job.status==="running"){
+    chat.polling=true;
+    try{
+      const r=await fetch("/maa/chat-status/"+encodeURIComponent(job.id));
+      if(!r.ok&&r.status!==404)return;
+      const next=r.status===404?{id:job.id,status:"unknown",text:"本机服务已重启或任务记录已过期。"}:await r.json();
+      if(chat.job!==job||!chat.row.isConnected)return;
+      chat.job=next;
+    }catch{return;}finally{chat.polling=false;}
+  }
+  const current=chat.job;if(!current)return;
+  drawMonitor(chat);
+  if(["ready","running"].includes(current.status)||current.shownInChat)return;
+  current.shownInChat=true;
+  const receipt={rows:current.rows,inventory:current.inventory,id:current.id,result:current.result,image:current.image,role:current.role,save:!!current.scanKinds?.length};
+  const last=chat.messages.at(-1);
+  if(last?.receipt?.id===current.id)return;
+  if(last&&!last.user&&last.text===current.text&&!last.receipt){
+    Object.assign(last,{receipt,exportFiles:current.exportFiles||last.exportFiles});
+    if(chat===active){const messages=log.querySelectorAll("article");messages[messages.length-1]?.replaceWith(renderMessage(last));if(!timeline.hidden)view(true);}
+    persist(false,chat);
+  }else{
+    chat.history.push({role:"assistant",content:historyReply(current.text,current.rows)});
+    appendMessage(chat,{name:current.status==="done"?"可露希尔":"MAA 执行回执",text:current.text,user:false,tools:[],statuses:[],operators:current.operators||[],exportFiles:current.exportFiles,receipt});
+  }
+}
+// No idle timer. Only running jobs need polling, including background chats.
+function monitorTask(chat){
+  clearTimeout(chat.taskTimer);
+  if(!chat.row.isConnected||!chat.job||chat.job.shownInChat)return;
+  drawMonitor(chat);
+  if(chat.job.status==="ready")return;
+  chat.taskTimer=setTimeout(async()=>{
+    if(!chat.row.isConnected)return;
+    await updateChatJob(chat);
+    monitorTask(chat);
+  },chat.job.status==="running"?1000:0);
+}
+restoreChats();
+restoreModel().catch(()=>{document.querySelector("#mode-label").title="读取模型设置失败，点击重新配置";});
+function workspaceContext(){return {game:active.game,role:active.role,busy:chatBusy(active)||active.job?.status==="running"};}
+function setRole(id){
+  if(active.role===id)return;
+  if(workspaceContext().busy)throw Error("请等待当前请求或任务结束，再切换角色。");
+  active.inventoryContext=null;active.job=null;active.history.length=0;active.role=id;
+  selectChat(active);drawMonitor(active);persist();
+}
+async function playerApi(action,extra={}){
+  const r=await fetch("/player",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...extra})});const data=await r.json();if(!r.ok)throw Error(data.error||"角色操作失败");return data.value;
+}
+</script><script type="module" src="/workspace-ui.mjs"></script></html>

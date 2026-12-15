@@ -1,3 +1,9 @@
+import aliases from "./data/material-aliases.json" with {type:"json"};
+import {cleanDisplayText} from "./model-reply.mjs";
+import { localFacts } from "./player-store.mjs";
+import { gameStatusTool } from "./game-status.mjs";
+import { planTool,describeTaskTool,canonicalMaterialName } from "./maa-chat.mjs";
+import { maaSourceTool } from "./maa-source.mjs";
 import { Agent } from "@mastra/core/agent";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { createTool } from "@mastra/core/tools";
@@ -12,9 +18,10 @@ import { projectSearchTool } from "./project-search.mjs";
 const byName = new Map(operators.map(op => [op.name, op]));
 export const lookupTool = createTool({
   id: "lookup_base_skills", description: "从干员图鉴查询基建技能和解锁条件",
-  inputSchema: z.object({ name: z.string() }),
+  inputSchema: z.object({ name: z.string().optional() }),
   execute: async ({name}) => {
     const op = byName.get(name);
+    if(!op)return {action:"choose_skill",text:"博士，想看谁的基建技能？",operators:[]};
     const lines = op.buildingSkills.map(s => {
       const skill = skills[s.id];
       return skill && `${skill.name} · 精${s.elite} Lv.${s.level}\n${skill.descriptionRich.replace(/<[^>]*>/g,"")}`;
@@ -33,7 +40,9 @@ export function makeAssistant(launcher = gameTool(), maaLauncher = maaTool(), mu
     if(isExplicitMumuOnlyLaunch(msg))return{tool:"open_mumu"};
     if (isExplicitLaunch(msg)) return { tool:"open_arknights" };
     if (isExplicitMaaLaunch(msg)) return {tool:"open_maa"};
-    const op = operators.filter(o => msg.includes(o.name)).sort((a,b)=>b.name.length-a.name.length)[0];
+    const subject=msg.replace(/^(?:请帮我|帮我|请)?(?:查询|查看|查一下|查|看看|看)?(?:干员)?\s*/,"")
+      .replace(/(?:的)?(?:基建)?(?:技能|效果|图鉴)?(?:是什么|有哪些|怎么样)?[？?！!。\s]*$/,"").trim();
+    const op = byName.get(subject) || operators.filter(o => o.name.length>1 && msg.includes(o.name)).sort((a,b)=>b.name.length-a.name.length)[0];
     if (op) return {tool:"lookup_base_skills", name:op.name};
     return {tool:"help"};
   }});
@@ -47,38 +56,52 @@ export function makeAssistant(launcher = gameTool(), maaLauncher = maaTool(), mu
     if(a.tool==="open_mumu_arknights"){const result=await mumuGameLauncher.execute({});if(result?.status==="needs_mumu_entry")return{text:"博士，我没找到 MuMu 生成的明日方舟快捷方式。请先用“选择游戏入口…”指定它。",source:"MuMu 模拟器",action:"choose_game_client"};return{text:"博士，已请求通过 MuMu 模拟器启动明日方舟。",source:"MuMu 模拟器"};}
     if(a.tool==="open_mumu"){const result=await mumuLauncher.execute({});if(result?.status==="needs_mumu_entry")return{text:"博士，我没找到 MuMu 模拟器入口。",source:"MuMu 模拟器"};if(result?.status==="already_running")return{text:"博士，看到 MuMu 模拟器已经在运行啦。",source:"MuMu 模拟器进程检测"};if(result?.status==="running")return{text:"博士，看到 MuMu 模拟器已经启动啦。",source:"MuMu 模拟器进程检测"};return{text:"博士，已发送 MuMu 模拟器启动请求；暂时还没检测到主进程。",source:"MuMu 模拟器"};}
     if(a.tool==="open_maa"){await maaLauncher.execute({});return{text:"博士，已向 Windows 发送 MAA 启动请求。",source:"本机 MAA"};}
-    return {text:"我现在可以查干员的基建技能，也可以打开明日方舟或 MAA。", source:"本地指令"};
+    return {text:"本地模式支持查干员、搜索知识库和准备 MAA 任务。试试「阿米娅的基建技能」「查知识库 换班」或「领取奖励」。", source:"本地指令"};
   }});
   return createWorkflow({id:"closure-desktop",inputSchema:input,outputSchema:output}).then(route).then(execute).commit();
 }
 
+function launchCommand(message) {
+  return message.normalize("NFKC").replace(/\s+/g,"").toLowerCase()
+    .replace(/^(?:请帮我|请|麻烦你帮我|麻烦帮我|帮我|给我|帮忙)?(?:现在|立即)?/,"")
+    .replace(/[吧呀。!]+$/,"");
+}
 export function isExplicitLaunch(message) {
-  const text=message.trim().replace(/\s+/g,"");
-  if(/(?:别|不要|先不|暂不|怎么|如何|能否|可以吗|会不会)/.test(text))return false;
-  return text.includes("明日方舟")&&/(?:打开|启动)/.test(text)&&!/mumu/i.test(text);
+  return /^(?:打开|启动)(?:一下)?(?:官方|官服|官方pc端|pc端)?明日方舟(?:官方pc端|pc端|官服|客户端|启动器)?$/.test(launchCommand(message));
 }
 
 export function isExplicitMumuLaunch(message){
-  const text=message.trim().replace(/\s+/g,"").toLowerCase();
-  if(/(?:别|不要|先不|暂不|怎么|如何|能否|可以吗|会不会)/.test(text))return false;
-  return text.includes("mumu")&&text.includes("明日方舟")&&/(?:打开|启动)/.test(text);
+  return /^(?:(?:通过|用|在)?mumu(?:模拟器)?(?:12)?(?:里|中)?(?:打开|启动)(?:一下)?|(?:打开|启动)(?:一下)?mumu(?:模拟器)?(?:12)?(?:里面|里|中)?的?)明日方舟$/.test(launchCommand(message));
 }
-export function isExplicitMumuOnlyLaunch(message){const text=message.trim().replace(/\s+/g,"").toLowerCase();if(/(?:别|不要|先不|暂不|怎么|如何|能否|可以吗|会不会)/.test(text))return false;return text.includes("mumu")&&!text.includes("明日方舟")&&/(?:打开|启动)/.test(text);}
+export function isExplicitMumuOnlyLaunch(message){
+  return /^(?:打开|启动)(?:一下)?mumu(?:模拟器)?(?:12)?$/.test(launchCommand(message));
+}
 
 export function isExplicitMaaLaunch(message){return /^(?:请|帮我|请帮我)?(?:打开|启动)(?:一下)?\s*MAA[吧呀。！!\s]*$/i.test(message.trim());}
 
 export function groundedActionReply(toolResults){
-  const item=[...toolResults].reverse().find(value=>["open_arknights","open_mumu","open_mumu_arknights","open_maa"].includes(value.tool));
+  const item=[...toolResults].reverse().find(value=>["inspect_game_status","open_arknights","open_mumu","open_mumu_arknights","open_maa"].includes(value.tool));
   if(!item)return null;const status=item.result?.status;
+  if(item.tool==="inspect_game_status")return item.result?.text;
   if(item.tool==="open_arknights")return status==="needs_client_choice"?"博士，请先选择明日方舟官方 PC 端或模拟器。":status==="launch_requested"?"博士，已发送明日方舟启动请求。":null;
   if(item.tool==="open_mumu")return status==="running"?"博士，看到 MuMu 模拟器已经启动啦。":status==="already_running"?"博士，看到 MuMu 模拟器已经在运行啦。":status==="needs_mumu_entry"?"博士，我没找到 MuMu 模拟器入口。":"博士，已发送 MuMu 模拟器启动请求；暂时还没检测到主进程。";
   if(item.tool==="open_mumu_arknights")return status==="needs_mumu_entry"?"博士，我没找到 MuMu 的明日方舟入口。":"博士，已请求通过 MuMu 模拟器启动明日方舟。";
   if(item.tool==="open_maa")return status==="launch_requested"?"博士，已发送 MAA 启动请求。":null;
   return null;
 }
-export function cleanDisplayText(text){return text.replace(/\*\*/g,"");}
+export {cleanDisplayText};
 
-export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = true, maaLauncher = maaTool(), allowMaaLaunch = true, mumuGameLauncher=mumuArknightsTool(), allowMumuGameLaunch=false, mumuLauncher=mumuTool(),allowMumuLaunch=false) {
+// These tools describe bounded reads. Only the local job runner touches the game.
+const liveTools={
+  query_roster:createTool({id:"query_roster",description:"读取当前游戏账号的干员。count 数人数，list 列名单，operator 查一名干员是否拥有及练度。",
+    inputSchema:z.object({view:z.enum(["count","list","operator"]),name:z.string().trim().min(1).optional()}),
+    execute:async({view,name})=>view==="operator"?(name?{action:"InspectOperator",value:name}:{error:"请说明干员名称"}):{action:view==="count"?"CountOperators":"OperBox"}}),
+  query_sanity:createTool({id:"query_sanity",description:"查看玩家此刻剩余理智、体力和上限。",inputSchema:z.object({}),execute:async()=>({action:"ReadSanity"})}),
+  query_depot:createTool({id:"query_depot",description:"读取当前游戏仓库：list 查看库存，item 查一种或多种材料数量。多个材料使用 items。玩家要求重扫时 refresh=true。材料俗称："+Object.entries(aliases).map(([a,n])=>a+"="+n).join("、")+"。export 导出材料清单。",
+    inputSchema:z.object({view:z.enum(["list","item","export"]),item:z.string().trim().min(1).optional(),items:z.array(z.string().trim().min(1)).max(12).optional(),refresh:z.boolean().optional(),format:z.enum(["csv","markdown","arkplanner","lolicon"]).optional()}),
+    execute:async({view,item,items,refresh,format})=>view==="item"?((items?.length||item)?{action:"InspectMaterial",value:canonicalMaterialName(items?.[0]??item),items:(items?.length?items:[item]).map(canonicalMaterialName),refresh:!!refresh}:{error:"请说明物品名称"}):view==="export"?{action:"DepotExport",value:format||"csv",refresh:!!refresh}:{action:"Depot",refresh:!!refresh}}),
+};
+export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = true, maaLauncher = maaTool(), allowMaaLaunch = true, mumuGameLauncher=mumuArknightsTool(), allowMumuGameLaunch=false, mumuLauncher=mumuTool(),allowMumuLaunch=false, roleId=null) {
   const knowledge=knowledgeTool();
   const projectSearch=projectSearchTool();
   return new Agent({
@@ -86,12 +109,15 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
     name: "可露希尔",
     model,
     instructions: [
+      "用户要求看游戏是否已打开时调用 inspect_game_status。只根据本次观测作答，区分游戏进程、窗口、模拟器与游戏主页。",
       "你是明日方舟玩家的独立助手可露希尔。用中文简洁回答。",
       "输出纯文本，不使用 ** 粗体 Markdown 标记。",
-      "查询干员基建技能、名称、解锁条件或效果时，必须调用 lookup_base_skills，不要凭记忆编造。",
+      "玩家用口语交办游戏操作时，调用 prepare_maa_tasks 按顺序准备任务，不要求玩家说 MAA 或工具名。例如换班、收菜、清理智、收信用、领奖、看仓库、抄作业。解释、假设、否定和暂缓不生成任务。如果有多种意思或缺关卡、次数等关键参数，只追问缺项。不能精确表达用户的限制就先说明，禁止悄悄丢弃限制。执行前只说已准备，实际状态由本机回执决定。纯查询当前账号数据一律用 query_roster、query_sanity 或 query_depot；有作战或换班等执行步骤的混合委托仍整体生成待确认计划。查看当前游戏画面优先 Capture。该工具用于游戏内任务，打开游戏和打开 MAA 仍用已有启动工具。",
+      "查询干员基建技能、名称、解锁条件或效果时，必须调用 lookup_base_skills，未指定干员时省略 name，展示设施和技能效果筛选器。",
       "回答基建机制、组合、排班、布局、MAA 连接/执行/协议问题时，必须调用 search_knowledge，并在回答末尾列出命中的正文标题与小节。",
-      "回答 riic.autos / RIIC-Web 的项目架构、页面功能、API、代码实现、测试、数据流或部署边界时，必须调用 search_project，以返回的仓库路径和行号为依据。",
-      "遵守项目 AGENTS.md：不读取或索要 .env、密钥、用户 Box、Cookie、运行日志、构建产物和私有 infra-cli；检索不到时说明具体缺口，不得编造。",
+      "回答 MAA 代码实现、类、函数、任务识别流程时，必须用 search_maa_source 查询源码，并注明实际命中的文件、行号与提交。中文问题先转换为对应符号，如开始唤醒用 StartUp、窗口绑定用 AsstAttachWindow。",
+      "回答本项目或 RIIC-Web 的代码问题时，调用 search_project，注明实际命中的项目、文件和行号。默认检索独立助手，检索 RIIC-Web 需设置 RIIC_PROJECT_DIR 指向对应仓库。不要混用两个项目的结果。",
+      "源码与知识库检索时不读取或索要 .env、密钥、用户 Box、Cookie、运行日志、构建产物和私有 infra-cli；检索不到时说明具体缺口。结合当前问题和对话指代，自行决定查询工具和参数。自己的账号数据可直接查询，无需用户提供 Box。询问机制、举例、否定或暂缓时不要启动游戏查询。",
       "只有用户在当前消息中明确要求立即打开或启动明日方舟时，才调用 open_arknights。",
       "用户明确要求通过 MuMu 模拟器启动明日方舟时，必须调用 open_mumu_arknights，而不是通用 open_arknights。",
       "用户明确要求只打开 MuMu 模拟器时，必须调用 open_mumu。",
@@ -101,28 +127,35 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       "解释怎么打开、询问能否打开、否定或暂缓指令时，绝不能调用 open_arknights。",
       "结合已提供的对话历史理解追问。工具返回值是事实依据；回答中说明实际调用结果。",
     ].join("\n"),
-    tools: { lookup_base_skills: lookupTool, search_knowledge:knowledge, search_project:projectSearch, ...(allowLaunch ? {open_arknights:launcher} : {}), ...(allowMumuGameLaunch?{open_mumu_arknights:mumuGameLauncher}:{}), ...(allowMumuLaunch?{open_mumu:mumuLauncher}:{}), ...(allowMaaLaunch ? {open_maa:maaLauncher} : {}) },
+    tools: { ...liveTools,...(roleId?{query_saved_profile:createTool({id:"query_saved_profile",description:"从已选角色的本地记录查已保存的养成目标、历史快照或估算抽数。实时库存和干员请使用游戏查询工具。",inputSchema:z.object({question:z.string()}),execute:async({question})=>({text:localFacts(roleId,question)||"没有对应的已保存记录。"})})}:{}),inspect_game_status:gameStatusTool,describe_maa_task:describeTaskTool,prepare_maa_tasks:planTool, search_maa_source: maaSourceTool, lookup_base_skills: lookupTool, search_knowledge:knowledge, search_project:projectSearch, ...(allowLaunch ? {open_arknights:launcher} : {}), ...(allowMumuGameLaunch?{open_mumu_arknights:mumuGameLauncher}:{}), ...(allowMumuLaunch?{open_mumu:mumuLauncher}:{}), ...(allowMaaLaunch ? {open_maa:maaLauncher} : {}) },
   });
 }
 
-export async function chatWithModel({ model, messages, launcher = gameTool() }) {
+export async function chatWithModel({ model, messages, roleId=null, launcher = gameTool(), abortSignal }) {
   const latest = [...messages].reverse().find(message => message.role === "user")?.content ?? "";
-  const agent = makeModelAssistant(model, launcher, isExplicitLaunch(latest)&&!isExplicitMumuLaunch(latest), maaTool(), isExplicitMaaLaunch(latest),mumuArknightsTool(),isExplicitMumuLaunch(latest),mumuTool(),isExplicitMumuOnlyLaunch(latest));
-  const result = await agent.generate(messages, { maxSteps: 4 });
+  const agent = makeModelAssistant(model, launcher, isExplicitLaunch(latest)&&!isExplicitMumuLaunch(latest), maaTool(), isExplicitMaaLaunch(latest),mumuArknightsTool(),isExplicitMumuLaunch(latest),mumuTool(),isExplicitMumuOnlyLaunch(latest),roleId);
+  const result = await agent.generate(messages, { maxSteps: 4, abortSignal });
+  abortSignal?.throwIfAborted();
   const steps = result.steps ?? [];
   const toolCalls = steps.flatMap(step => step.toolCalls ?? []).map(call => call.payload?.toolName ?? call.toolName);
   const toolResults = steps.flatMap(step => step.toolResults ?? []).map(item => ({
     tool: item.payload?.toolName ?? item.toolName,
     result: item.payload?.result ?? item.output ?? item.result,
   }));
+  const plan=toolResults.find(item=>item.tool==="prepare_maa_tasks"&&Array.isArray(item.result?.steps))?.result;
+  const queries=toolResults.filter(item=>Object.hasOwn(liveTools,item.tool)&&item.result?.action).map(item=>item.result);
   const grounded=groundedActionReply(toolResults);
   const resultOperators=toolResults.flatMap(item=>item.result?.operators||[]).filter((item,index,all)=>all.findIndex(other=>other.id===item.id)===index);
   return {
+    ...(plan?{plan}:queries.length?{queries}:{}),
     text: cleanDisplayText(grounded || result.text || "模型没有返回文字。"),
     source: `模型 · ${result.modelId ?? model.id}`,
+    sources:toolResults.filter(item=>item.tool==="search_knowledge").flatMap(item=>item.result?.results||[])
+      .filter((row,i,all)=>all.findIndex(other=>other.source===row.source&&other.line===row.line)===i).slice(0,6),
     tools: [...new Set(toolCalls)],
     toolResults,
     ...(resultOperators.length?{operators:resultOperators}:{}),
+    ...(toolResults.some(item=>item.result?.action==="choose_skill")?{action:"choose_skill",text:"博士，想看谁的基建技能？可以按设施和技能效果筛选。"}:{}),
     ...(toolResults.some(item=>item.tool==="open_arknights"&&item.result?.status==="needs_client_choice")?{action:"choose_game_client"}:{}),
   };
 }

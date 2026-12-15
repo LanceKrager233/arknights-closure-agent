@@ -1,0 +1,82 @@
+.shortcuts .gacha-shortcut{grid-column:1/-1;background:#f5f9fa}
+.gacha-shortcut::after{content:"→";margin-left:auto;font-size:20px;color:#40677c}
+#gacha{width:min(930px,96vw);max-width:none;height:auto;max-height:92dvh;overflow:hidden;padding:0;color:var(--ink)}
+#gacha[open]{display:flex;flex-direction:column}
+#gacha header{display:flex;justify-content:space-between;align-items:center;flex:none;padding:18px 24px;border-bottom:1px solid var(--line);background:#f5f9fb}
+#gacha h2{margin:0;font-size:21px}
+#gacha h3{font-size:14px;margin-bottom:8px}
+#gacha header button{font-size:24px;line-height:1.1}
+#gacha .g-body{overflow:auto;overscroll-behavior:contain;padding:18px 24px 24px}
+#gacha .g-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#gacha .g-row>*{min-width:0}
+#gacha input,#gacha select,#gacha textarea{font:inherit;font-size:14px;color:inherit}
+#gacha select,#gacha input{width:auto;flex:1;padding:8px}
+#gacha button{font-size:14px;min-height:38px}
+#gacha button:not(:disabled):hover{background:#dae9f0}
+#gacha button.primary{background:var(--blue);color:white;font-weight:600}
+#gacha button.primary:hover{background:#16435b}
+#gacha small,#gacha .g-tip,#g-period,#g-pages,#g-file-name{font-size:13px;color:var(--muted)}
+#g-msg{margin:12px 0 0;color:#12634d;font-size:14px}
+#g-msg:empty{display:none}
+#g-msg.error,#gacha #g-clear{color:#993831}
+#g-source{background:#f6f9fb;border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+#g-source p{margin:4px 0 10px;font-size:14px}
+#g-source textarea{width:100%;resize:vertical;min-height:68px;max-height:28dvh;padding:10px 12px;border-radius:8px;border:1px solid #cdd2da;margin-bottom:6px}
+#g-source #g-file-btn{border:1px solid #c9d6df;background:white}
+#g-file-name{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#g-source .g-tip{margin:10px 0 0}
+#g-preview{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+#g-summary small{display:block}
+#g-report{font-variant-numeric:tabular-nums}
+#g-report .g-range{margin:20px 0 12px;justify-content:space-between}
+#g-report #g-pool{max-width:400px;font-weight:600}
+#g-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:#41687a;border-radius:12px;overflow:hidden}
+#g-metrics>div{background:#214659;padding:12px 16px;color:white}
+#g-metrics strong{display:block;font-size:clamp(17px,2.2vw,22px);line-height:1.5}
+#gacha #g-metrics small{color:#c8dfe8}
+.g-panels{display:grid;grid-template-columns:2fr 3fr;gap:25px;margin:18px 0}
+.g-panels>div{min-width:0}
+#g-stars>div,#g-latest>div{display:flex;align-items:center;gap:10px;font-size:13px;min-height:28px}
+#g-stars meter{flex:1;height:16px;min-width:0}
+#g-stars meter::-webkit-meter-bar{border:0;background:#e6eff3}
+#g-stars meter::-webkit-meter-optimum-value{background:#6091a8}
+#g-stars [data-rarity="6"] meter::-webkit-meter-optimum-value{background:#d47a28}
+#g-stars [data-rarity="5"] meter::-webkit-meter-optimum-value{background:#b49938}
+#g-stars span:last-child{min-width:38px;text-align:right}
+#g-latest strong{min-width:5em;color:#9a5114}
+#g-latest img{height:26px;width:26px;border-radius:6px;background:var(--rail);object-fit:cover}
+#g-latest span{flex:1;color:var(--muted)}
+#g-latest span,#g-latest strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%}
+#g-latest small{flex:none}
+.g-tabs{display:flex;gap:12px;border-bottom:1px solid var(--line)}
+#gacha .g-tabs button{color:var(--muted);border-radius:0;border-bottom:2px solid transparent;padding:6px;background:transparent}
+#gacha .g-tabs button[aria-pressed="true"]{color:var(--blue);font-weight:700;border-color:var(--blue)}
+#g-filters{margin-top:12px}
+#g-filters select{flex:0 0 auto}
+.g-scroll{max-height:37dvh;overflow:auto;margin-top:10px}
+#g-table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;white-space:nowrap}
+#g-table th,#g-table td{padding:9px 10px;border-bottom:1px solid #e9eef1}
+#g-table th{position:sticky;top:0;color:#426578;background:var(--rail)}
+#g-table [data-rarity="6"] td:nth-child(2){color:#a35412;font-weight:700}
+.g-pages{margin-top:10px}
+#g-pages{margin-right:auto}
+#gacha #g-clear{padding:0;background:none;font-size:13px}
+@media(max-width:650px){
+  #gacha{max-height:96dvh}
+  #gacha header,#gacha .g-body{padding:14px}
+  #gacha #g-role{flex-basis:100%}
+  #g-import{flex:1}
+  #g-report #g-pool{flex-basis:100%;max-width:none}
+  #g-metrics{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #g-metrics>div{grid-column:span 2;padding:9px}
+  #g-metrics>div:nth-child(n+4){grid-column:span 3}
+  #g-metrics strong{font-size:16px}
+  .g-panels{grid-template-columns:1fr;gap:12px}
+  #g-source{padding:12px}
+  #g-file-name:not(:empty){flex-basis:100%;order:3}
+  #gacha .g-tabs{gap:0;justify-content:space-between}
+  #gacha .g-tabs button{padding-inline:2px;font-size:13px}
+  #g-pages{font-size:12px}
+  #gacha .g-pages button{padding:6px 8px}
+  .shortcuts .gacha-shortcut::after{display:none}
+}

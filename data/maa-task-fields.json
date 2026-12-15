@@ -1,0 +1,207 @@
+{
+  "StartUp": {
+    "enable": "boolean",
+    "client_type": "string",
+    "start_game_enabled": "boolean",
+    "account_name": "string"
+  },
+  "CloseDown": {
+    "enable": "boolean",
+    "client_type": "string"
+  },
+  "Fight": {
+    "enable": "boolean",
+    "stage": "string",
+    "medicine": "number",
+    "medicine_expire_days": "number",
+    "expiring_medicine": "number",
+    "stone": "number",
+    "times": "number",
+    "series": "number",
+    "drops": "object",
+    "report_to_penguin": "boolean",
+    "penguin_id": "string",
+    "report_to_yituliu": "boolean",
+    "yituliu_id": "string",
+    "server": "string",
+    "client_type": "string",
+    "DrGrandet": "boolean"
+  },
+  "Recruit": {
+    "enable": "boolean",
+    "refresh": "boolean",
+    "select": "array<number>",
+    "confirm": "array<number>",
+    "level3_recruitment_permit_reserve": "number",
+    "first_tags": "array<string>",
+    "extra_tags_mode": "number",
+    "times": "number",
+    "set_time": "boolean",
+    "expedite": "boolean",
+    "expedite_times": "number",
+    "skip_robot": "boolean",
+    "preserve_tags": "array<string>",
+    "recruitment_time": "object",
+    "report_to_penguin": "boolean",
+    "penguin_id": "string",
+    "report_to_yituliu": "boolean",
+    "yituliu_id": "string",
+    "server": "string"
+  },
+  "Infrast": {
+    "enable": "boolean",
+    "mode": "number",
+    "facility": "array<string>",
+    "drones": "string",
+    "threshold": "number",
+    "replenish": "boolean",
+    "dorm_notstationed_enabled": "boolean",
+    "dorm_trust_enabled": "boolean",
+    "fiammetta_targets": "array<string>",
+    "fiammetta_recovery_enabled": "boolean",
+    "use_pinus_sylvestris": "boolean",
+    "use_perception_information": "boolean",
+    "use_worldly_plight": "boolean",
+    "use_abyssal_hunter": "boolean",
+    "reception_message_board": "boolean",
+    "reception_clue_exchange": "boolean",
+    "reception_send_clue": "boolean",
+    "filename": "string",
+    "plan_index": "number",
+    "continue_training": "boolean"
+  },
+  "Mall": {
+    "enable": "boolean",
+    "visit_friends": "boolean",
+    "shopping": "boolean",
+    "buy_first": "array<string>",
+    "blacklist": "array<string>",
+    "force_shopping_if_credit_full": "boolean",
+    "only_buy_discount": "boolean",
+    "reserve_max_credit": "boolean",
+    "credit_fight": "boolean",
+    "formation_index": "number"
+  },
+  "Award": {
+    "enable": "boolean",
+    "award": "boolean",
+    "mail": "boolean",
+    "recruit": "boolean",
+    "orundum": "boolean",
+    "mining": "boolean",
+    "specialaccess": "boolean"
+  },
+  "SwitchTheme": {
+    "enable": "boolean",
+    "themes": "string[]"
+  },
+  "Roguelike": {
+    "enable": "boolean",
+    "theme": "string",
+    "mode": "number",
+    "squad": "string",
+    "roles": "string",
+    "core_char": "string",
+    "core_char_list": "array<object>",
+    "use_support": "boolean",
+    "use_nonfriend_support": "boolean",
+    "starts_count": "number",
+    "difficulty": "number",
+    "stop_at_final_boss": "boolean",
+    "stop_at_max_level": "boolean",
+    "investment_enabled": "boolean",
+    "investments_count": "number",
+    "stop_when_investment_full": "boolean",
+    "investment_with_more_score": "boolean",
+    "start_with_elite_two": "boolean",
+    "only_start_with_elite_two": "boolean",
+    "refresh_trader_with_dice": "boolean",
+    "first_floor_foldartal": "string",
+    "start_foldartal_list": "array<string>",
+    "collectible_mode_start_list": "object",
+    "use_foldartal": "boolean",
+    "check_collapsal_paradigms": "boolean",
+    "double_check_collapsal_paradigms": "boolean",
+    "expected_collapsal_paradigms": "array<string>",
+    "monthly_squad_auto_iterate": "boolean",
+    "monthly_squad_check_comms": "boolean",
+    "deep_exploration_auto_iterate": "boolean",
+    "collectible_mode_shopping": "boolean",
+    "collectible_mode_squad": "string",
+    "start_with_seed": "string",
+    "blackflow_strategy": "string",
+    "blackflow_cultivation_target": "string",
+    "blackflow_start_animals": "array<string>",
+    "blackflow_start_rewards": "number",
+    "collectible_mode_roles": "string",
+    "collectible_mode_core_char_list": "array<object>",
+    "blackflow_start_utopia": "boolean",
+    "blackflow_start_reward_priority": "array<string>",
+    "find_playTime_target": "number"
+  },
+  "Copilot": {
+    "enable": "boolean",
+    "filename": "string",
+    "copilot_list": "array<object>",
+    "loop_times": "number",
+    "use_sanity_potion": "boolean",
+    "formation": "boolean",
+    "formation_index": "number",
+    "user_additional": "array<object>",
+    "add_trust": "boolean",
+    "ignore_requirements": "boolean",
+    "support_unit_usage": "number",
+    "support_unit_name": "string"
+  },
+  "SSSCopilot": {
+    "enable": "boolean",
+    "filename": "string",
+    "loop_times": "number"
+  },
+  "ParadoxCopilot": {
+    "enable": "boolean",
+    "filename": "string",
+    "list": "array<object> | array<string>"
+  },
+  "Depot": {
+    "enable": "boolean"
+  },
+  "OperBox": {
+    "enable": "boolean"
+  },
+  "Reclamation": {
+    "enable": "boolean",
+    "theme": "string",
+    "mode": "number",
+    "tools_to_craft": "array<string>",
+    "clear_store": "boolean",
+    "increment_mode": "number",
+    "num_craft_batches": "number"
+  },
+  "StrongholdProtocol": {
+    "enable": "boolean",
+    "mode": "string",
+    "theme": "string",
+    "target": "number",
+    "runs": "number",
+    "attempts": "number"
+  },
+  "Custom": {
+    "enable": "boolean",
+    "task_names": "array<string>",
+    "params": "object"
+  },
+  "SingleStep": {
+    "enable": "boolean",
+    "type": "string",
+    "subtype": "string",
+    "details": "object"
+  },
+  "VideoRecognition": {
+    "enable": "boolean",
+    "filename": "string"
+  },
+  "OperProgress": {
+    "plans": "array<object>"
+  }
+}

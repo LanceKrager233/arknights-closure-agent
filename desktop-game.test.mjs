@@ -1,9 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gameTool, checkedEntry, mumuArknightsTool, mumuTool } from "./desktop-game.mjs";
+import { gameTool, checkedEntry, mumuArknightsTool, mumuTool, findMumuArknightsEntry, findMumuEntry, saveEntry } from "./desktop-game.mjs";
+
+test("MuMu-only launch cannot open a game shortcut, even if it's the only entry", {skip:process.platform!=="win32"}, async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"riic-mumu-only-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const opts={home:dir, appData:dir, publicDir:dir, programFiles:dir, config:join(dir,"game.json")};
+  await mkdir(join(dir,"Desktop"));
+  const game=join(dir,"Desktop","明日方舟-MuMu模拟器12.lnk");
+  await writeFile(game,"");
+  assert.equal(await findMumuArknightsEntry(opts),game);
+  const tool=mumuTool(()=>assert.fail("must not open the game"),()=>findMumuEntry(opts),async()=>false);
+  assert.equal((await tool.execute({})).status,"needs_mumu_entry");
+  const player=join(dir,"Desktop","MuMu模拟器12.lnk");
+  await writeFile(player,"");
+  assert.equal(await findMumuEntry(opts),player);
+});
+
+test("MuMu uses the matching saved emulator entry and skips official selections", {skip:process.platform!=="win32"},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"riic-mumu-config-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const opts={home:dir, appData:dir, publicDir:dir, programFiles:dir, config:join(dir,"game.json")};
+  const game=join(dir,"我的方舟.lnk"), player=join(dir,"MuMuPlayer.exe");
+  await writeFile(game,"");
+  await writeFile(player,"");
+  await saveEntry(game,opts.config,"emulator");
+  assert.equal(await findMumuArknightsEntry(opts),game);
+  assert.equal(await findMumuEntry(opts),null);
+  await saveEntry(player,opts.config,"emulator");
+  assert.equal(await findMumuEntry(opts),player);
+  assert.equal(await findMumuArknightsEntry(opts),null);
+  await saveEntry(game,opts.config,"official");
+  assert.equal(await findMumuArknightsEntry(opts),null);
+});
 
 test("desktop tool only launches the configured entry", { skip: process.platform !== "win32" }, async () => {
   const folder = await mkdtemp(join(tmpdir(), "riic-game-"));

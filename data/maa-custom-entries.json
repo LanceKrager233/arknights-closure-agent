@@ -1,0 +1,22 @@
+{
+  "MiniGame@ALL@GreenGrass@HoneyFruit@Begin": "争锋频道：蜜果城",
+  "MiniGame@ALL@GreenGrass@IvyVine@Begin": "争锋频道：绿藤城",
+  "MiniGame@ALL@GreenGrass@DuelChannel@Begin": "争锋频道：青草城",
+  "MiniGame@AutoRaisePotential@Begin": "提升带提示干员的潜能，从干员列表开始，默认不用普通信物代替中坚信物",
+  "MiniGame@InteractiveExhibition@Begin": "奇象巡展（InteractiveExhibition）：类似宝可梦的探索玩法。在指定区域用摇杆来回走动，遇敌进入战斗前预览界面，OCR 判断 ｢已收录/暂未收录｣ ：已收录则按左上角退出继续循环；暂未收录则结束任务交给玩家手动战斗。",
+  "MiniGame@MaterialSynthesis@Begin": "合成缺口材料，从培养缺口跳转的加工站合成页开始",
+  "MiniGame@OS@Begin": "雪山降临1101 - 喀兰贸易技术研发部",
+  "MiniGame@PF@Begin": "阵地足球锦标赛",
+  "MiniGame@PixelPaint@Begin": "像素画自动填色入口。用户须已在 24×24 编辑页。点格循环由 PixelPaintTaskPlugin 执行，不在 pipeline 内展开。",
+  "MiniGame@PV@Begin": "揭幕者们 - 烟花筹委会",
+  "MiniGame@SecretFront@Begin": "隐秘战线（入口名交由插件判定结局，默认入口：结局E）",
+  "MiniGame@SPA@Begin": "卫戍协议：盟约",
+  "MiniGame@TL@Begin": "战时新闻委员会",
+  "SS@Store@Begin": "活动商店兑换，跳过无限池",
+  "RA@Store@Begin": "生息演算商店兑换",
+  "YellowTicket@Store@Begin": "黄票商店兑换寻访凭证，需要至少258张黄票",
+  "GreenTicket@Store@Begin": "绿票商店兑换，一层全买，二层购买寻访凭证和招聘许可",
+  "MiniGame@CursedRelic@Begin": "刷傀影维多利亚皇冠，从傀影肉鸽主菜单开始",
+  "MiniGame@RM-TR-1@Begin": "RebuildingMandate, 次生预案",
+  "MiniGame@RM-1@Begin": "RebuildingMandate, 次生预案"
+}

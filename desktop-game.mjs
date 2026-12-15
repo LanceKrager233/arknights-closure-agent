@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { stat, mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { gameShortcut, shortcutFolders } from "./windows-folders.mjs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,7 +24,21 @@ export async function checkedEntry(entry) {
 
 const configFile = path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "game.json");
 
-export async function findMumuArknightsEntry({home=homedir(),appData=process.env.APPDATA,publicDir=process.env.PUBLIC||"C:\\Users\\Public"}={}) {
+const playerName = /^(?:MuMuPlayer|MuMu模拟器|NemuPlayer)(?:[ -]?\d+)?\.(?:lnk|exe)$/i;
+
+async function savedEmulator(config, playerOnly) {
+  try {
+    const {entry,kind}=JSON.parse((await readFile(config,"utf8")).replace(/^\uFEFF/,""));
+    if (kind !== "emulator" || typeof entry !== "string") return null;
+    const isPlayer=playerName.test(path.basename(entry));
+    if (isPlayer!==playerOnly || (!isPlayer && !/\.lnk$/i.test(entry))) return null;
+    return await checkedEntry(entry);
+  } catch { return null; }
+}
+
+export async function findMumuArknightsEntry({home=homedir(),appData=process.env.APPDATA,publicDir=process.env.PUBLIC||"C:\\Users\\Public",config=configFile}={}) {
+  const saved = await savedEmulator(config, false);
+  if (saved) return saved;
   const candidates=[
     appData&&path.join(appData,"Microsoft","Windows","Start Menu","Programs","明日方舟-MuMu模拟器12","明日方舟-MuMu模拟器12.lnk"),
     path.join(home,"Desktop","明日方舟-MuMu模拟器12.lnk"),
@@ -33,31 +48,53 @@ export async function findMumuArknightsEntry({home=homedir(),appData=process.env
   return null;
 }
 
-export async function findMumuEntry({programFiles=process.env.ProgramFiles||"C:\\Program Files"}={}){
-  const candidates=[path.join(programFiles,"YXArkNights-12.0","shell","MuMuPlayer.exe"),path.join(programFiles,"Netease","MuMuPlayer-12.0","shell","MuMuPlayer.exe"),path.join(programFiles,"MuMuPlayer-12.0","shell","MuMuPlayer.exe")];
+export async function findMumuEntry({programFiles=process.env.ProgramFiles||"C:\\Program Files", home=homedir(), publicDir=process.env.PUBLIC||"C:\\Users\\Public", config=configFile}={}){
+  const saved = await savedEmulator(config, true);
+  if (saved) return saved;
+  const candidates=[
+    path.join(programFiles,"YXArkNights-12.0","shell","MuMuPlayer.exe"),
+    path.join(programFiles,"Netease","MuMuPlayer-12.0","shell","MuMuPlayer.exe"),
+    path.join(programFiles,"MuMuPlayer-12.0","shell","MuMuPlayer.exe"),
+    ...[home,publicDir].flatMap(dir=>["MuMu模拟器12.lnk","MuMu模拟器.lnk","MuMuPlayer.lnk"].map(name=>path.join(dir,"Desktop",name))),
+  ];
   for(const entry of candidates){try{if((await stat(entry)).isFile())return entry;}catch{}}
-  return findMumuArknightsEntry();
+  // The game shortcut starts Arknights as well. It cannot satisfy a player-only request.
+  return null;
 }
 
 export async function readEntry(file = configFile) {
-  try { return JSON.parse(await readFile(file, "utf8")).entry; }
+  try { return JSON.parse((await readFile(file, "utf8")).replace(/^\uFEFF/,"")).entry; }
   catch (error) {
     if (error.code === "ENOENT") return process.env.RIIC_ARKNIGHTS_ENTRY || defaultEntry;
     throw error;
   }
 }
 
-export async function saveEntry(entry, file = configFile) {
+export async function saveEntry(entry, file = configFile, kind) {
   await checkedEntry(entry);
   await mkdir(path.dirname(file), { recursive: true });
   const temp = file + "." + randomUUID();
   try {
-    await writeFile(temp, JSON.stringify({ entry }), "utf8");
+    await writeFile(temp, JSON.stringify({ entry, kind }), "utf8");
     await rename(temp, file);
   } finally { await rm(temp, { force: true }); }
 }
 
 export async function pickEntry(kind = "official") {
+  const officialCandidates = ["明日方舟.lnk", "鹰角启动器.lnk"].flatMap(name =>
+    [path.join(homedir(), "Desktop"), path.dirname(defaultEntry)].map(dir => path.join(dir, name))
+  );
+  const candidates = kind === "emulator" ? [await findMumuArknightsEntry()] : officialCandidates;
+  const discovered = await gameShortcut(kind, await shortcutFolders());
+  for (const candidate of [discovered,...candidates].filter(Boolean)) {
+    try { await checkedEntry(candidate); } catch { continue; }
+    await saveEntry(candidate, configFile, kind);
+    return candidate;
+  }
+  return manualGameEntry(kind);
+}
+
+export async function manualGameEntry(kind="official"){
   const label = kind === "emulator" ? "模拟器（选择模拟器程序或游戏快捷方式）" : "明日方舟官方 PC 端启动器";
   const dialog = [
     "Add-Type -AssemblyName System.Windows.Forms",
@@ -70,29 +107,42 @@ export async function pickEntry(kind = "official") {
   ].join("; ");
   const exe = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const { stdout } = await promisify(execFile)(exe, ["-STA", "-NoProfile", "-Command", dialog], { windowsHide: true });
-  if (stdout) {
-    await saveEntry(stdout);
-    const saved = JSON.parse(await readFile(configFile, "utf8"));
-    await writeFile(configFile, JSON.stringify({...saved, kind}), "utf8");
-  }
-  return stdout || null;
+  const entry=stdout.trim();
+  if(entry)await saveEntry(entry,configFile,kind);
+  return entry||null;
 }
 
 async function startGame(entry) {
   const powershell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference='Stop'; Start-Process -FilePath $env:RIIC_GAME_ENTRY"], {
-    windowsHide: true, env: { ...process.env, RIIC_GAME_ENTRY: entry },
+    windowsHide: true, timeout:15000, env: { ...process.env, RIIC_GAME_ENTRY: entry },
   });
 }
 
-export async function isMumuRunning(){
+async function probeMumu(wait){
   if(process.platform!=="win32")return false;
   const powershell=path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe");
-  try{const{stdout}=await promisify(execFile)(powershell,["-NoProfile","-NonInteractive","-Command","if(Get-Process -Name MuMuPlayer,MuMuNxDevice,NemuPlayer -ErrorAction SilentlyContinue){[Console]::Write('running')}"],{windowsHide:true});return stdout.trim()==="running";}catch{return false;}
+  const check = "if(Get-Process -Name MuMuPlayer,MuMuNxDevice,NemuPlayer -ErrorAction SilentlyContinue){[Console]::Write('running');return}";
+  // Poll inside one PowerShell process so a slow startup doesn't spawn ten shells.
+  const command = wait ? "for($i=0;$i -lt 10;$i++){if($i){Start-Sleep -Milliseconds 500};"+check+"}" : check;
+  try {
+    const {stdout}=await promisify(execFile)(powershell,["-NoProfile","-NonInteractive","-Command",command],
+      {windowsHide:true,timeout:wait?8000:3000});
+    return stdout.trim()==="running";
+  } catch {return false;}
 }
 
-async function waitForMumu(running,attempts=10){for(let i=0;i<attempts;i++){if(await running())return true;if(i<attempts-1)await delay(500);}return false;}
+export function isMumuRunning(){return probeMumu(false);}
+
+async function waitForMumu(running,attempts=10){
+  if(running===isMumuRunning)return probeMumu(true);
+  for(let i=0;i<attempts;i++){
+    if(await running())return true;
+    if(i<attempts-1)await delay(500);
+  }
+  return false;
+}
 
 export function gameTool(entry, launch = startGame) {
   return createTool({

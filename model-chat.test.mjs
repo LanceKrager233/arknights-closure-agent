@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MockLanguageModelV4 } from "ai/test";
+import { isExplicitMumuOnlyLaunch, isExplicitMumuLaunch } from "./assistant.mjs";
+import { modelHistory } from "./chat-context.mjs";
+
+test("questions about launching a client never grant access to a launch tool",()=>{
+  for(const message of ["为什么打开MuMu后卡顿","MuMu打开明日方舟时报错","明日方舟打开了吗","如果打开明日方舟会怎样","打开明日方舟？"]){
+    for(const check of [isExplicitLaunch,isExplicitMumuLaunch,isExplicitMumuOnlyLaunch])assert.equal(check(message),false,message);
+  }
+  assert.equal(isExplicitMumuLaunch("用 MuMu 模拟器打开明日方舟"),true);
+});
+test("model text and history omit hidden content and unexpected fields",()=>{
+  assert.equal(cleanDisplayText("<think>hidden</think>**回答**"),"回答");
+  assert.doesNotMatch(cleanDisplayText('[system] private'),/private/);
+  const entry={role:"user",content:"测".repeat(1997)+"🐈abc",metadata:"private"};
+  const history=modelHistory([...Array(15).fill(entry),{role:"system",content:"no"}]);
+  assert.equal(history.length,11);
+  assert.deepEqual(history[0],{role:"user",content:"测".repeat(1997)+"…"});
+});
 import { chatWithModel, cleanDisplayText, groundedActionReply, isExplicitLaunch, isExplicitMaaLaunch } from "./assistant.mjs";
 
 test("launch tool is available only for an explicit current command", () => {

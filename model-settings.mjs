@@ -14,7 +14,7 @@ function powershellPath() {
 async function dpapi(script, value) {
   if (process.platform !== "win32") throw new Error("模型密钥持久化需要 Windows DPAPI。");
   const { stdout } = await promisify(execFile)(powershellPath(), ["-NoProfile", "-NonInteractive", "-Command", script], {
-    windowsHide:true, env:{...process.env, RIIC_MODEL_SECRET:value}, maxBuffer:1024 * 1024,
+    windowsHide:true, env:{...process.env, RIIC_MODEL_SECRET:value}, maxBuffer:1024 * 1024, timeout:15000,
   });
   return stdout.trim();
 }
@@ -32,13 +32,40 @@ export function validateModelSettings({model, baseURL, apiKey}) {
   baseURL = typeof baseURL === "string" ? baseURL.trim() : "";
   apiKey = typeof apiKey === "string" ? apiKey.trim() : "";
   if (!/^[\w.-]+\/[\w./:-]+$/.test(model) || !apiKey) throw new Error("请填写 API Key 和 provider/model。");
-  if (baseURL && (!URL.canParse(baseURL) || new URL(baseURL).protocol !== "https:")) throw new Error("模型地址必须是 HTTPS URL。");
+  if (baseURL) {
+    const url = URL.parse(baseURL);
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.hash || url.search)
+      throw new Error("模型地址须为 HTTPS，不能包含账号、密码、查询参数或片段。");
+  }
   return {model, baseURL, apiKey};
 }
 
+async function readRecord(file) {
+  let raw;
+  try { raw = await readFile(file,"utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  const record = JSON.parse(raw);
+  if (record?.version !== 1 || typeof record.protectedKey !== "string" || !record.protectedKey)
+    throw new Error("模型配置格式无效。");
+  validateModelSettings({...record, apiKey:"configured"});
+  return record;
+}
+
 export async function saveModelSettings(settings, file = modelConfigFile, protect = protectSecret) {
-  const valid = validateModelSettings(settings);
-  const record = {version:1, model:valid.model, baseURL:valid.baseURL, protectedKey:await protect(valid.apiKey)};
+  const reuse = settings.apiKey == null || (typeof settings.apiKey === "string" && !settings.apiKey.trim());
+  const valid = validateModelSettings(reuse ? {...settings,apiKey:"configured"} : settings);
+  let protectedKey;
+  if (reuse) {
+    const previous = await readRecord(file);
+    if (!previous) throw new Error("请填写 API Key。");
+    if (previous.baseURL !== valid.baseURL || previous.model.split("/")[0] !== valid.model.split("/")[0])
+      throw new Error("更换服务商或接口地址时，请重新填写 API Key。");
+    protectedKey = previous.protectedKey;
+  } else {
+    protectedKey = await protect(valid.apiKey);
+    if (!protectedKey) throw new Error("模型密钥加密失败。");
+  }
+  const record = {version:1, model:valid.model, baseURL:valid.baseURL, protectedKey};
   await mkdir(path.dirname(file), {recursive:true});
   const temp = file + "." + randomUUID();
   try { await writeFile(temp, JSON.stringify(record), {encoding:"utf8", mode:0o600}); await rename(temp,file); }
@@ -47,20 +74,15 @@ export async function saveModelSettings(settings, file = modelConfigFile, protec
 }
 
 export async function readModelSettings(file = modelConfigFile, unprotect = unprotectSecret) {
-  try {
-    const record = JSON.parse(await readFile(file,"utf8"));
-    if (record.version !== 1 || typeof record.protectedKey !== "string") throw new Error("模型配置格式无效。");
-    return validateModelSettings({model:record.model, baseURL:record.baseURL, apiKey:await unprotect(record.protectedKey)});
-  } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  const record = await readRecord(file);
+  if (!record) return null;
+  return validateModelSettings({model:record.model, baseURL:record.baseURL, apiKey:await unprotect(record.protectedKey)});
 }
 
 export async function clearModelSettings(file = modelConfigFile) { await rm(file,{force:true}); }
 
 export async function publicModelSettings(file = modelConfigFile) {
-  try {
-    const record=JSON.parse(await readFile(file,"utf8"));
-    if (record.version !== 1 || typeof record.protectedKey !== "string") throw new Error("模型配置格式无效。");
-    const {model,baseURL}=validateModelSettings({model:record.model,baseURL:record.baseURL,apiKey:"configured"});
-    return {model,baseURL,configured:true};
-  } catch (error) { if (error.code === "ENOENT") return {configured:false}; throw error; }
+  const record = await readRecord(file);
+  if (!record) return {configured:false};
+  return {model:record.model,baseURL:record.baseURL,configured:true};
 }
