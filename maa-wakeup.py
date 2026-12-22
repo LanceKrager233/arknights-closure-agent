@@ -9,7 +9,50 @@ import tempfile
 import time
 
 
-def wake(root, check_only, client, profile, game="", job=None):
+def resolve_win32_methods(win32, capture_only=False, force_mouse=None):
+    inputs = {
+        "Seize": 1,
+        "SendMessage": 2,
+        "PostMessage": 4,
+        "SendMessageWithCursorPos": 32,
+        "PostMessageWithCursorPos": 64,
+        "SendMessageWithWindowPos": 128,
+        "PostMessageWithWindowPos": 256,
+        "AnchoredTouch": 1 << 10,
+    }
+    if force_mouse is not None:
+        mouse = force_mouse
+    else:
+        configured_mouse = win32.get("MouseMethod")
+        # Fullscreen 1920x1080 windows trigger MaaWin32ControlUnit's WithWindowPos single-monitor
+        # guard and abort clicks silently; AnchoredTouch stalls 2s when occluded. Use CursorPos.
+        if not capture_only and configured_mouse in (None, "PostMessageWithWindowPos", "SendMessageWithWindowPos", "AnchoredTouch"):
+            mouse = 64
+        else:
+            mouse = inputs.get(configured_mouse, 64)
+    keyboard = inputs.get(win32.get("KeyboardMethod"), 2)
+    configured_capture = win32.get("ScreencapMethod")
+    if capture_only:
+        capture = 2 if configured_capture == "FramePool" else 16
+    elif mouse in (128, 256) or configured_capture != "FramePool":
+        capture = 16
+    else:
+        capture = 2
+    alt_capture = 2 if capture == 16 else 16
+    return capture, alt_capture, mouse, keyboard
+
+
+def bring_window_front(hwnd):
+    if not hwnd:
+        return
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+
+
+def wake(root, check_only, client, profile, game="", job=None, data_dir_override=""):
     settings = json.loads((root / "config/gui.new.json").read_text(encoding="utf-8-sig"))
     gui = settings["Configurations"][settings["Current"]]["Gui"]
     connection = gui["ConnectSettings"]
@@ -17,14 +60,38 @@ def wake(root, check_only, client, profile, game="", job=None):
         profile = connection["Config"]
         client = gui["RuntimeSettings"]["ClientType"]
         request = json.loads((job / "request.json").read_text(encoding="utf8"))
+    data_dir = Path(
+        data_dir_override
+        or os.environ.get("RIIC_BUTLER_DATA_DIR")
+        or (Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "RIIC-Butler")
+    )
+    wake_live_file = data_dir / "wake-live.json"
+    wake_stop_file = data_dir / "wake-stop"
+    live_png_file = (job / "live.png") if job else (data_dir / "live-screen.png")
     pc = profile == "PC"
+    def atomic_write_json(target: Path, payload: dict):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
+        os.replace(tmp, target)
     def progress(text):
         if job:
             (job / "progress.txt").write_text(text, encoding="utf8")
+        else:
+            atomic_write_json(wake_live_file, {
+                "active": True,
+                "task": "StartUp",
+                "actionText": text,
+                "rect": None,
+                "ts": int(time.time() * 1000),
+            })
     if pc and not check_only and not ctypes.windll.shell32.IsUserAnAdmin():
         # Match the PC client's integrity level for PrintWindow and background input.
         progress("等待 Windows 管理员授权")
-        args = subprocess.list2cmdline(["-I", str(Path(__file__).resolve()), str(root), client, profile, game] + ([str(job)] if job else []))
+        args_list = ["-I", str(Path(__file__).resolve()), f"--data-dir={data_dir}", str(root), client, profile, game]
+        if job:
+            args_list.append(str(job))
+        args = subprocess.list2cmdline(args_list)
         # Start-Process -Wait also waits for the game launched by the helper.
         # Only the helper's exit code reports whether the wake task completed.
         # Windows PowerShell 5.1 needs the process handle cached before exit.
@@ -38,6 +105,8 @@ def wake(root, check_only, client, profile, game="", job=None):
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               env={**os.environ, "RIIC_WAKE_PY": sys.executable,
                                    "RIIC_WAKE_ARGS": args}).returncode
+    if not check_only and not job and wake_stop_file.exists():
+        return 11
     progress("正在连接游戏窗口" if pc else "正在连接模拟器")
     adb = root / connection.get("AdbPath", "")
     if not pc and (not adb.is_file() or not connection.get("Address")):
@@ -49,6 +118,8 @@ def wake(root, check_only, client, profile, game="", job=None):
     if check_only:
         return 0
     address = connection.get("Address", "")
+    launched_game = False
+    hwnd = None
     if pc:
         # Match physical game-client coordinates on monitors with independent scaling.
         user32 = ctypes.windll.user32
@@ -65,15 +136,21 @@ def wake(root, check_only, client, profile, game="", job=None):
         if not hwnd:
             if not game:
                 return 6
+            progress("正在启动明日方舟客户端")
+            launched_game = True
             os.startfile(game, cwd=str(Path(game).parent))
             deadline = time.monotonic() + 90
             while not hwnd and time.monotonic() < deadline:
+                if not job and wake_stop_file.exists():
+                    return 11
                 time.sleep(1)
                 hwnd = window("UnityWndClass", "明日方舟") or window("UnityWndClass", "Arknights")
             if not hwnd:
                 return 8
     deadline = time.monotonic() + 90
     while not pc and time.monotonic() < deadline:
+        if not job and wake_stop_file.exists():
+            return 11
         try:
             if ":" in address:
                 subprocess.run([str(adb), "connect", address], capture_output=True, timeout=5)
@@ -88,7 +165,6 @@ def wake(root, check_only, client, profile, game="", job=None):
         if not pc:
             return 4
     resource = root / "resource/global" / client
-    data_dir = Path(os.environ.get("RIIC_BUTLER_DATA_DIR") or (Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "RIIC-Butler"))
     logs = data_dir / "maa"
     logs.mkdir(parents=True, exist_ok=True)
     if not Asst.load(root, resource if resource.is_dir() else None, logs):
@@ -111,7 +187,7 @@ def wake(root, check_only, client, profile, game="", job=None):
             },
             "PcStartButton": {
                 "algorithm": "OcrDetect", "text": ["开始唤醒"], "fullMatch": True,
-                "roi": [490, 450, 300, 120], "action": "ClickSelf", "maxTimes": 3,
+                "roi": [450, 430, 470, 250], "action": "ClickSelf", "maxTimes": 3,
                 "postDelay": 2500, "next": ["StartUpThemes#next"]
             },
             "PcNoticeAcknowledgement": {
@@ -142,14 +218,24 @@ def wake(root, check_only, client, profile, game="", job=None):
     recruit_rows = None
     repeated_menu = 0
     last_menu = None
+    wake_repeated_click = 0
+    wake_last_click = None
+    wake_loop_aborted = False
+    fallback_to_seize = False
+    active_mouse = 64
 
-    def write_live_state(action_text="", task_name="", rect=None):
-        if not job:
-            return
-        payload = {"task": task_name or request["type"], "actionText": action_text, "rect": rect, "ts": int(time.time() * 1000)}
-        tmp = job / "live.json.tmp"
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
-        os.replace(tmp, job / "live.json")
+    def write_live_state(action_text="", task_name="", rect=None, active=True):
+        if job:
+            payload = {"task": task_name or request["type"], "actionText": action_text, "rect": rect, "ts": int(time.time() * 1000)}
+            atomic_write_json(job / "live.json", payload)
+        else:
+            atomic_write_json(wake_live_file, {
+                "active": active,
+                "task": task_name or "StartUp",
+                "actionText": action_text,
+                "rect": rect,
+                "ts": int(time.time() * 1000),
+            })
 
     def extract_rect(details_obj):
         if not isinstance(details_obj, dict):
@@ -160,17 +246,51 @@ def wake(root, check_only, client, profile, game="", job=None):
                 return [round(float(x)) for x in val]
         return None
 
+    def grab_live_frame(snap_fn):
+        if not snap_fn:
+            return
+        try:
+            snap_fn(core._Asst__ptr, 1)
+            raw_img = core.get_image(16 * 1024 * 1024)
+            if raw_img:
+                live_png_file.parent.mkdir(parents=True, exist_ok=True)
+                img_tmp = live_png_file.with_name(live_png_file.name + ".tmp")
+                img_tmp.write_bytes(raw_img)
+                os.replace(img_tmp, live_png_file)
+        except Exception:
+            pass
+
     @Asst.CallBackType
     def callback(message, details, _):
         nonlocal completed, failed, observation, recruit_rows, repeated_menu, last_menu
+        nonlocal wake_repeated_click, wake_last_click, wake_loop_aborted, fallback_to_seize
+        if message == Message.SubTaskStart.value:
+            event = json.loads(details)
+            step = event.get("details", {})
+            task_name = step.get("task", "") or (event.get("first") or [""])[0]
+            rect = extract_rect(step)
+            if task_name:
+                label = f"正在执行：{task_name}"
+                if not job and step.get("action") in {"ClickSelf", "ClickRect"}:
+                    key = (tuple(event.get("first", [])), task_name)
+                    wake_repeated_click = wake_repeated_click + 1 if key == wake_last_click else 1
+                    wake_last_click = key
+                    label = f"正在点击 {task_name}（第 {wake_repeated_click} 次）"
+                    if pc and active_mouse != 1 and wake_repeated_click >= 3:
+                        fallback_to_seize = True
+                    else:
+                        limit = 8 if task_name in {"GameStart", "StartUp@GameStart"} else 10
+                        if wake_repeated_click >= limit:
+                            wake_loop_aborted = True
+                elif not job and step.get("action") == "DoNothing":
+                    wake_repeated_click = 0
+                write_live_state(label, task_name, rect, active=True)
+        elif message == Message.SubTaskExtraInfo.value:
+            event = json.loads(details)
+            rect = extract_rect(event.get("details"))
+            if rect:
+                write_live_state(f"识别命中：{event.get('what', '')}", event.get("what", ""), rect, active=True)
         if job:
-            if message == Message.SubTaskStart.value:
-                event = json.loads(details)
-                step = event.get("details", {})
-                task_name = step.get("task", "") or (event.get("first") or [""])[0]
-                rect = extract_rect(step)
-                if task_name:
-                    write_live_state(f"正在执行：{task_name}", task_name, rect)
             if request["type"] in {"Depot", "OperBox"} and message == Message.SubTaskStart.value:
                 event = json.loads(details)
                 step = event.get("details", {})
@@ -195,11 +315,6 @@ def wake(root, check_only, client, profile, game="", job=None):
                     settlements.append({"stage":payload.get("stage", {}).get("stageCode"),
                                         "drops":payload.get("drops", [])})
                     (job/"fight-results.json").write_text(json.dumps(settlements),encoding="utf8")
-            if message == Message.SubTaskExtraInfo.value:
-                event = json.loads(details)
-                rect = extract_rect(event.get("details"))
-                if rect:
-                    write_live_state(f"识别命中：{event.get('what', '')}", event.get("what", ""), rect)
             if message == Message.TaskChainCompleted.value:
                 completed = True
             elif message == Message.TaskChainError.value:
@@ -230,35 +345,104 @@ def wake(root, check_only, client, profile, game="", job=None):
             return
         if message == Message.TaskChainCompleted.value:
             completed = json.loads(details).get("taskchain") == ("Custom" if pc and client == "Official" else "StartUp")
+        elif message == Message.TaskChainError.value:
+            failed = True
 
-    core = Asst(callback=callback)
+    pip_click_file = data_dir / "pip-click.json"
+    pip_click_res_file = data_dir / "pip-click-result.json"
+    win32_cfg = connection.get("Extras", {}).get("Win32Extra", {}) if pc else {}
+    capture_only = bool(job and request["type"] == "Capture")
+    attach_fn = getattr(Asst._Asst__lib, "AsstAttachWindow", None) if pc else None
+    if pc and not attach_fn:
+        return 7
     if pc:
-        attach = getattr(Asst._Asst__lib, "AsstAttachWindow", None)
-        if not attach:
-            return 7
-        attach.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_uint64] * 3
-        attach.restype = ctypes.c_uint8
-        win32 = connection.get("Extras", {}).get("Win32Extra", {})
-        # Desktop duplication includes overlapping windows. Use window-bound capture only.
-        capture = 2 if win32.get("ScreencapMethod") == "FramePool" else 16
-        inputs = {"SendMessage": 2, "PostMessage": 4, "SendMessageWithCursorPos": 32,
-                  "PostMessageWithCursorPos": 64, "SendMessageWithWindowPos": 128,
-                  "PostMessageWithWindowPos": 256}
-        mouse = inputs.get(win32.get("MouseMethod"), 256)
-        keyboard = inputs.get(win32.get("KeyboardMethod"), 2)
-        window_touch = (not job and client == "Official") or (job and request["type"] in {"Depot", "OperBox", "ReadSanity", "Fight"})
-        if window_touch or (job and request["type"] == "Capture"):
-            capture = 2  # FramePool captures the composed game surface at its native scale.
-        if window_touch:
-            # MaaCore AnchoredTouch targets the bound window without moving the user's mouse.
-            mouse = 1 << 10
-            keyboard = 2
-            if job:
-                progress("已绑定游戏窗口，正在前往指定关卡" if request["type"] == "Fight" else "已绑定明日方舟游戏窗口，正在开始识别")
-        if not any(attach(core._Asst__ptr, hwnd, method, mouse, keyboard) for method in (capture, 2 if capture == 16 else 16)):
-            return 7
-    elif not core.connect(str(adb), address, profile):
-        return 4
+        attach_fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_uint64] * 3
+        attach_fn.restype = ctypes.c_uint8
+    snap_fn = getattr(Asst._Asst__lib, "AsstAsyncScreencap", None)
+    if snap_fn:
+        snap_fn.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
+    click_fn = getattr(Asst._Asst__lib, "AsstAsyncClick", None)
+    if click_fn:
+        click_fn.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint8]
+
+    def attach_core(force_mouse=None):
+        nonlocal active_mouse
+        inst = Asst(callback=callback)
+        if pc:
+            capture, alt_capture, mouse_val, keyboard_val = resolve_win32_methods(
+                win32_cfg, capture_only=capture_only, force_mouse=force_mouse
+            )
+            active_mouse = mouse_val
+            if mouse_val == 1:
+                bring_window_front(hwnd)
+            if not any(attach_fn(inst._Asst__ptr, hwnd, method, mouse_val, keyboard_val) for method in (capture, alt_capture)):
+                return None, 7
+            return inst, 0
+        if not inst.connect(str(adb), address, profile):
+            return None, 4
+        return inst, 0
+
+    core, attach_err = attach_core()
+    if attach_err:
+        return attach_err
+    if job and pc and request["type"] in {"Depot", "OperBox", "ReadSanity", "Fight"}:
+        progress("已绑定游戏窗口，正在前往指定关卡" if request["type"] == "Fight" else "已绑定明日方舟游戏窗口，正在开始识别")
+
+    def handle_pending_pip_click():
+        if not click_fn or not pip_click_file.exists():
+            return
+        try:
+            req = json.loads(pip_click_file.read_text(encoding="utf8"))
+        except Exception:
+            req = None
+        try:
+            pip_click_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+        if not isinstance(req, dict):
+            return
+        cx = max(0, min(1279, int(round(float(req.get("x", 0))))))
+        cy = max(0, min(719, int(round(float(req.get("y", 0))))))
+        if pc and (req.get("preferSeize") or active_mouse == 1):
+            bring_window_front(hwnd)
+        click_fn(core._Asst__ptr, cx, cy, 1)
+        time.sleep(0.35)
+        grab_live_frame(snap_fn)
+        atomic_write_json(pip_click_res_file, {
+            "id": req.get("id", ""),
+            "ok": True,
+            "mode": "PC" if pc else profile,
+            "method": "Seize" if active_mouse == 1 else ("PostMessageWithCursorPos" if pc else "ADB"),
+            "clicked": [cx, cy],
+        })
+
+    def poll_until_done(deadline_sec=None, allow_seize_fallback=False):
+        last_frame_at = 0.0
+        end_at = (time.monotonic() + deadline_sec) if deadline_sec else None
+        while core.running():
+            handle_pending_pip_click()
+            if job and repeated_menu >= 8:
+                core.stop()
+                return 12
+            if allow_seize_fallback and not job and pc and fallback_to_seize and active_mouse != 1:
+                core.stop()
+                return "FALLBACK_SEIZE"
+            if not job and wake_loop_aborted:
+                core.stop()
+                return 12
+            if wake_stop_file.exists() or (job and (job / "stop").exists()):
+                core.stop()
+                return 11
+            now = time.monotonic()
+            if end_at and now > end_at:
+                core.stop()
+                return 13
+            if snap_fn and now - last_frame_at >= 1.0:
+                last_frame_at = now
+                grab_live_frame(snap_fn)
+            time.sleep(0.25)
+        return None
+
     if job:
         if request["type"] == "ReadSanity":
             try:
@@ -328,30 +512,9 @@ def wake(root, check_only, client, profile, game="", job=None):
                 return 5
         if not core.start():
             return 5
-        snap_fn = getattr(Asst._Asst__lib, "AsstAsyncScreencap", None)
-        if snap_fn:
-            snap_fn.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
-        last_frame_at = 0.0
-        while core.running():
-            if repeated_menu >= 8:
-                core.stop()
-                return 12
-            if (job / "stop").exists():
-                core.stop()
-                return 11
-            now = time.monotonic()
-            if snap_fn and now - last_frame_at >= 1.2:
-                last_frame_at = now
-                try:
-                    snap_fn(core._Asst__ptr, 1)
-                    raw_img = core.get_image(16 * 1024 * 1024)
-                    if raw_img:
-                        img_tmp = job / "live.png.tmp"
-                        img_tmp.write_bytes(raw_img)
-                        os.replace(img_tmp, job / "live.png")
-                except Exception:
-                    pass
-            time.sleep(0.25)
+        interrupted = poll_until_done()
+        if interrupted is not None:
+            return interrupted
         if request.get("recruitCalc"):
             if recruit_rows is None:
                 return 5
@@ -362,30 +525,77 @@ def wake(root, check_only, client, profile, game="", job=None):
             (job / "result.json").write_text(json.dumps({"kind":request["type"],"data":observation,
                 "at":int(time.time()*1000),"client":client}, ensure_ascii=False), encoding="utf8")
         return 0 if completed and not failed else 5
-    if pc and client == "Official":
-        if not core.append_task("Custom", {"task_names": ["PcAlreadyHome"]}) or not core.start():
-            return 5
-        while core.running():
-            time.sleep(0.25)
-        if completed:
-            return 0
-    if not core.append_task("StartUp", {"client_type": client, "start_game_enabled": not pc}):
-        return 5
-    if pc and client == "Official" and not core.append_task("Custom", {"task_names": ["PcHomeCheck"]}):
-        return 5
-    if not core.start():
-        return 5
-    while core.running():
-        time.sleep(0.25)
-    if completed and pc and os.environ.get("RIIC_WAKE_PROOF"):
-        capture_now = Asst._Asst__lib.AsstAsyncScreencap
-        capture_now.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
-        capture_now(core._Asst__ptr, 1)
-        image = core.get_image(16 * 1024 * 1024)
-        if image:
-            Path(os.environ["RIIC_WAKE_PROOF"]).write_bytes(image)
-    return 0 if completed else 5
+    try:
+        if pc and client == "Official" and not launched_game:
+            progress("正在检查游戏是否已在主界面")
+            if not core.append_task("Custom", {"task_names": ["PcAlreadyHome"]}) or not core.start():
+                return 5
+            interrupted = poll_until_done(deadline_sec=40)
+            if interrupted is not None:
+                return interrupted
+            if completed:
+                grab_live_frame(snap_fn)
+                write_live_state("已在游戏主界面", "PcAlreadyHome", active=False)
+                return 0
+            completed = False
+            failed = False
+        wake_deadline = time.monotonic() + 240
+        for attempt in (0, 1):
+            progress("正在执行开始唤醒流程" if attempt == 0 else "后台点击未推进，已自动切换前台点击模式 (Seize)")
+            if not core.append_task("StartUp", {"client_type": client, "start_game_enabled": not pc}):
+                return 5
+            if pc and client == "Official" and not core.append_task("Custom", {"task_names": ["PcHomeCheck"]}):
+                return 5
+            if not core.start():
+                return 5
+            remaining = max(30, int(wake_deadline - time.monotonic()))
+            interrupted = poll_until_done(deadline_sec=remaining, allow_seize_fallback=(attempt == 0))
+            if interrupted == "FALLBACK_SEIZE" and attempt == 0 and pc:
+                core = None
+                completed = False
+                failed = False
+                wake_repeated_click = 0
+                wake_last_click = None
+                wake_loop_aborted = False
+                fallback_to_seize = False
+                core, attach_err = attach_core(force_mouse=1)
+                if attach_err:
+                    return attach_err
+                continue
+            if interrupted is not None:
+                return interrupted
+            break
+        grab_live_frame(snap_fn)
+        if completed and pc and os.environ.get("RIIC_WAKE_PROOF") and live_png_file.is_file():
+            Path(os.environ["RIIC_WAKE_PROOF"]).write_bytes(live_png_file.read_bytes())
+        return 0 if completed and not failed else 5
+    finally:
+        write_live_state(
+            "唤醒已完成" if completed and not failed else "唤醒已结束",
+            "StartUp",
+            active=False,
+        )
+
+
+def _cli_entry(argv):
+    data_dir_arg = ""
+    pos = []
+    for arg in argv[1:]:
+        if arg.startswith("--data-dir="):
+            data_dir_arg = arg.split("=", 1)[1]
+        elif arg != "--check":
+            pos.append(arg)
+    check_only = "--check" in argv[1:]
+    return wake(
+        Path(pos[0]),
+        check_only,
+        pos[1] if len(pos) > 1 else "",
+        pos[2] if len(pos) > 2 else "",
+        pos[3] if len(pos) > 3 else "",
+        Path(pos[4]) if len(pos) > 4 else None,
+        data_dir_override=data_dir_arg,
+    )
 
 
 if __name__ == "__main__":
-    sys.exit(wake(Path(sys.argv[1]), "--check" in sys.argv[2:], sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "", Path(sys.argv[5]) if len(sys.argv) > 5 else None))
+    sys.exit(_cli_entry(sys.argv))

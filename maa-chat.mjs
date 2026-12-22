@@ -23,7 +23,7 @@ import { z } from "zod";
 import { maaActions } from "./maa-bridge.mjs";
 import { nativeActions, nativeCommand, connectMaa } from "./maa-connection.mjs";
 import { findMaaEntry } from "./desktop-maa.mjs";
-import { wakeMaa } from "./maa-wakeup.mjs";
+import { wakeMaa, stopWake } from "./maa-wakeup.mjs";
 
 const run=promisify(execFile);
 const fileTasks={Copilot:"普通作业",SSSCopilot:"保全派驻作业",ParadoxCopilot:"悖论模拟作业",VideoRecognition:"作战视频识别"};
@@ -390,6 +390,10 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
       if(j.remote){bridge.cancel(j.remote);}
       j.cancelled=true;if(j.dir)await writeFile(path.join(j.dir,"stop"),"").catch(()=>{});
     }return state(j);},
-    async stopActive(){return running?this.stop(running.id):null;}
+    async stopActive(){
+      const stoppedWake = await stopWake(true);
+      const stoppedJob = running ? await this.stop(running.id) : null;
+      return stoppedJob || (waking || stoppedWake ? { status: "stopped", text: "正在停止唤醒。" } : null);
+    }
   };
 }

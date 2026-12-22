@@ -107,12 +107,73 @@ if (pip && pipHead) {
   pipHead.addEventListener("pointercancel", finishDrag);
 }
 
+function syncPipBodyClass() {
+  document.body.classList.toggle("pip-open", Boolean(pip && !pip.hidden));
+  document.body.classList.toggle("pip-collapsed", Boolean(pipViewport?.hidden));
+}
+
+let pipDismissedTask = "";
+let lastActiveTask = "";
+let pipClickPending = false;
+const pipSeize = el("pip-seize");
+const PIP_SEIZE_KEY = "closure.pip.seize";
+if (pipSeize) {
+  try {
+    pipSeize.checked = localStorage.getItem(PIP_SEIZE_KEY) === "true";
+  } catch {}
+  pipSeize.addEventListener("change", () => {
+    try {
+      localStorage.setItem(PIP_SEIZE_KEY, String(pipSeize.checked));
+    } catch {}
+  });
+}
+
+function showPipReticle(x, y, w, h) {
+  if (!pipReticle) return;
+  pipReticle.hidden = false;
+  pipReticle.style.left = `${(x / 12.8).toFixed(2)}%`;
+  pipReticle.style.top = `${(y / 7.2).toFixed(2)}%`;
+  pipReticle.style.width = `${(w / 12.8).toFixed(2)}%`;
+  pipReticle.style.height = `${(h / 7.2).toFixed(2)}%`;
+}
+
+function mapPipClickToMaa(evt, img) {
+  if (!img || img.hidden) return null;
+  const rect = img.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const nw = img.naturalWidth || 1280;
+  const nh = img.naturalHeight || 720;
+  const boxRatio = rect.width / rect.height;
+  const imgRatio = nw / nh;
+  let renderW = rect.width;
+  let renderH = rect.height;
+  let offsetX = 0;
+  let offsetY = 0;
+  if (imgRatio > boxRatio) {
+    renderH = rect.width / imgRatio;
+    offsetY = (rect.height - renderH) / 2;
+  } else {
+    renderW = rect.height * imgRatio;
+    offsetX = (rect.width - renderW) / 2;
+  }
+  const rx = (evt.clientX - rect.left - offsetX) / renderW;
+  const ry = (evt.clientY - rect.top - offsetY) / renderH;
+  if (rx < 0 || rx > 1 || ry < 0 || ry > 1) return null;
+  return {
+    x: Math.max(0, Math.min(1279, Math.round(rx * 1280))),
+    y: Math.max(0, Math.min(719, Math.round(ry * 720))),
+  };
+}
+
 function renderScreenTelemetry(data) {
   if (!pip || !data) return;
-  if (data.activeTask && pip.hidden) {
+  lastActiveTask = data.activeTask || "";
+  if (!lastActiveTask) pipDismissedTask = "";
+  if (data.activeTask && pip.hidden && pipDismissedTask !== data.activeTask) {
     pip.hidden = false;
     applySavedPipPos();
   }
+  syncPipBodyClass();
   const active = Boolean(data.activeTask || data.monitor?.enabled);
   pipDot?.classList.toggle("live", active);
   if (pipAutoBtn) {
@@ -134,11 +195,7 @@ function renderScreenTelemetry(data) {
   if (pipReticle) {
     if (Array.isArray(data.rect) && data.rect.length === 4) {
       const [x, y, w, h] = data.rect;
-      pipReticle.hidden = false;
-      pipReticle.style.left = `${(x / 12.8).toFixed(2)}%`;
-      pipReticle.style.top = `${(y / 7.2).toFixed(2)}%`;
-      pipReticle.style.width = `${(w / 12.8).toFixed(2)}%`;
-      pipReticle.style.height = `${(h / 7.2).toFixed(2)}%`;
+      showPipReticle(x, y, w, h);
     } else {
       pipReticle.hidden = true;
     }
@@ -152,7 +209,9 @@ function renderScreenTelemetry(data) {
 
 async function openPipMonitor() {
   if (!pip) return;
+  pipDismissedTask = "";
   pip.hidden = !pip.hidden;
+  syncPipBodyClass();
   if (!pip.hidden) {
     applySavedPipPos();
     const r = await fetch("/screen/telemetry").catch(() => null);
@@ -167,17 +226,47 @@ el("pip-collapse")?.addEventListener("click", () => {
   if (!pipViewport) return;
   pipViewport.hidden = !pipViewport.hidden;
   el("pip-collapse").textContent = pipViewport.hidden ? "□" : "―";
+  syncPipBodyClass();
 });
 
 el("pip-close")?.addEventListener("click", async () => {
   if (!pip) return;
+  if (lastActiveTask) pipDismissedTask = lastActiveTask;
   pip.hidden = true;
+  syncPipBodyClass();
   if (pipAutoBtn?.dataset.active === "true") {
     await fetch("/screen/monitor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled: false }),
     }).catch(() => {});
+  }
+});
+
+pipFrame?.addEventListener("click", async (evt) => {
+  if (pipClickPending) return;
+  const point = mapPipClickToMaa(evt, pipFrame);
+  if (!point) return;
+  pipClickPending = true;
+  showPipReticle(Math.max(0, point.x - 18), Math.max(0, point.y - 18), 36, 36);
+  if (pipStatus) pipStatus.textContent = `正在点击游戏画面 (${point.x}, ${point.y})…`;
+  try {
+    const r = await fetch("/screen/click", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        x: point.x,
+        y: point.y,
+        preferSeize: Boolean(pipSeize?.checked),
+      }),
+    });
+    const payload = await r.json().catch(() => null);
+    if (payload) renderScreenTelemetry(payload);
+    else if (pipStatus) pipStatus.textContent = "小窗点击请求失败。";
+  } catch {
+    if (pipStatus) pipStatus.textContent = "小窗点击通信失败。";
+  } finally {
+    pipClickPending = false;
   }
 });
 
@@ -231,6 +320,12 @@ function connectEvents() {
     eventsSource.addEventListener("screen", (evt) => {
       try {
         renderScreenTelemetry(JSON.parse(evt.data));
+      } catch {}
+    });
+    eventsSource.addEventListener("wake", (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        if (data.actionText) window.closureWakeProgress?.(data.actionText);
       } catch {}
     });
     eventsSource.addEventListener("schedule", (evt) => {
@@ -662,4 +757,5 @@ export async function handleCopilotDownload(id, button) {
   }
 }
 window.closureCopilotDownload = handleCopilotDownload;
+syncPipBodyClass();
 refreshSanityPill();

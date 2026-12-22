@@ -70,6 +70,7 @@ import { loadDotEnv } from "./runtime-paths.mjs";
 import { autoDiscoverSetup, getSetupStatus } from "./setup-wizard.mjs";
 import {
   captureLiveScreen,
+  clickLiveScreen,
   getLatestFrameBytes,
   getScreenTelemetry,
   setMonitorMode,
@@ -659,6 +660,17 @@ app.post("/screen/monitor", originJsonGuard, limitBytes(4096, "请求过长。")
   return jsonRes(c, 200, state);
 });
 
+app.post("/screen/click", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  const res = await clickLiveScreen({
+    x: data?.x,
+    y: data?.y,
+    preferSeize: Boolean(data?.preferSeize),
+  });
+  return jsonRes(c, res.status || (res.ok ? 200 : 400), res);
+});
+
 // True Long-Term Memory (Archival + Hybrid Recall + Export/Import)
 app.get("/long-term-memory", (c) => {
   const roleId = c.req.query("role") || null;
@@ -938,6 +950,10 @@ async function prepareChatTurn(data) {
         },
       };
     }
+    if (/^(?:停止|取消|停止唤醒|取消唤醒)[！!。]?$/.test(data.message.trim()) && chatRunner.waking) {
+      await chatRunner.stopActive();
+      return { local: { source: "MAA · StartUp", text: "已发送停止唤醒信号，正在中止。" } };
+    }
     if (/^(?:请|帮我|请帮我)?(?:MAA\s*)?开始唤醒[！!。]?$/i.test(data.message)) {
       const { client, connection } = data.wake ?? {};
       if (!["Official", "Bilibili", "txwy", "YoStarEN", "YoStarJP", "YoStarKR"].includes(client) || !["PC", "MuMuEmulator12"].includes(connection)) {
@@ -1116,6 +1132,8 @@ app.post("/chat/stream", originJsonGuard, limitBytes(160 * 1024, "请求过长�
   });
 });
 
+app.all("/chat", (c) => textRes(c, 405, "Method Not Allowed"));
+app.all("/chat/stream", (c) => textRes(c, 405, "Method Not Allowed"));
 app.notFound((c) => textRes(c, 404, "Not found"));
 
 const server = serve(
