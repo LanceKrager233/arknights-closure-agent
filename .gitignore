@@ -4,5 +4,8 @@ node_modules/
 coverage/
 playwright-report/
 *.sqlite*
+*.db*
+mcp.json
+copilots/
 __pycache__/
 *.pyc

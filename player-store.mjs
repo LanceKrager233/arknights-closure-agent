@@ -30,7 +30,24 @@ function database(){
       is_new INTEGER NOT NULL CHECK(is_new IN (0,1)),
       PRIMARY KEY(role,ts,pos)
     ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS action_log(id TEXT PRIMARY KEY,status TEXT NOT NULL,updated INTEGER NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS action_log(id TEXT PRIMARY KEY,status TEXT NOT NULL,updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sanity_snapshots(
+      role TEXT PRIMARY KEY REFERENCES roles(id) ON DELETE CASCADE,
+      current INTEGER NOT NULL,
+      max INTEGER NOT NULL,
+      observed INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS schedules(
+      id TEXT PRIMARY KEY,
+      role TEXT REFERENCES roles(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      cron TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      message TEXT NOT NULL,
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      last_run INTEGER,
+      created_at INTEGER NOT NULL
+    );`);
   }catch(error){connection.close();throw error;}
   db=connection;
   return db;
@@ -194,4 +211,53 @@ export function reserveInput(name,count){
   }
   if(typeof name!=="string")throw Error("请填写材料名称或编号。");
   return {[materialId(name)]:count};
+}
+
+export function saveSanitySnapshot(role,{current,max=135,at=Date.now()}){
+  requireRole(role);
+  if(!Number.isFinite(current)||current<0||!Number.isFinite(max)||max<=0)return null;
+  const observed=Number.isSafeInteger(at)?at:Date.now();
+  database().prepare(`INSERT INTO sanity_snapshots VALUES (?,?,?,?)
+    ON CONFLICT(role) DO UPDATE SET current=excluded.current,max=excluded.max,observed=excluded.observed
+    WHERE excluded.observed>=sanity_snapshots.observed`).run(role,Math.trunc(current),Math.trunc(max),observed);
+  return latestSanitySnapshot(role);
+}
+
+export function latestSanitySnapshot(role){
+  if(!role)return null;
+  return database().prepare("SELECT current,max,observed FROM sanity_snapshots WHERE role=?").get(role)||null;
+}
+
+export function listScheduleRows(role=null){
+  const rows=role
+    ?database().prepare("SELECT * FROM schedules WHERE role IS NULL OR role=? ORDER BY created_at DESC").all(role)
+    :database().prepare("SELECT * FROM schedules ORDER BY created_at DESC").all();
+  return rows.map(r=>({...r,enabled:!!r.enabled}));
+}
+
+export function getScheduleRow(id){
+  const r=database().prepare("SELECT * FROM schedules WHERE id=?").get(id);
+  return r?{...r,enabled:!!r.enabled}:null;
+}
+
+export function insertScheduleRow({id=randomUUID(),role=null,name,cron,kind="reminder",message,enabled=true}){
+  if(role)requireRole(role);
+  const now=Date.now();
+  database().prepare("INSERT INTO schedules(id,role,name,cron,kind,message,enabled,last_run,created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id,role||null,name,cron,kind,message,enabled?1:0,null,now);
+  return getScheduleRow(id);
+}
+
+export function setScheduleEnabled(id,enabled){
+  const res=database().prepare("UPDATE schedules SET enabled=? WHERE id=?").run(enabled?1:0,id);
+  if(!res.changes)throw Error("定时任务不存在。");
+  return getScheduleRow(id);
+}
+
+export function markScheduleLastRun(id,ts=Date.now()){
+  database().prepare("UPDATE schedules SET last_run=? WHERE id=?").run(ts,id);
+}
+
+export function deleteScheduleRow(id){
+  return database().prepare("DELETE FROM schedules WHERE id=?").run(id).changes>0;
 }

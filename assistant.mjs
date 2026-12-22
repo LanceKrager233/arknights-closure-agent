@@ -1,19 +1,39 @@
 import aliases from "./data/material-aliases.json" with {type:"json"};
-import {cleanDisplayText} from "./model-reply.mjs";
+import {cleanDisplayText, cleanMarkdownReply} from "./model-reply.mjs";
 import { localFacts } from "./player-store.mjs";
 import { gameStatusTool } from "./game-status.mjs";
 import { planTool,describeTaskTool,canonicalMaterialName } from "./maa-chat.mjs";
 import { maaSourceTool } from "./maa-source.mjs";
 import { Agent } from "@mastra/core/agent";
+import { UnicodeNormalizer } from "@mastra/core/processors";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import operators from "./data/operator-catalog.json" with {type:"json"};
 import skills from "./data/building-skill-catalog.json" with {type:"json"};
 import { gameTool, mumuArknightsTool, mumuTool } from "./desktop-game.mjs";
 import { maaTool } from "./desktop-maa.mjs";
 import { knowledgeTool } from "./knowledge.mjs";
 import { projectSearchTool } from "./project-search.mjs";
+import { getMemory, resourceIdFor } from "./memory-store.mjs";
+import { discoverMcpTools } from "./mcp-hub.mjs";
+import { penguinFarmingTool } from "./penguin-stats.mjs";
+import { copilotSearchTool } from "./copilot-search.mjs";
+import { recruitCalcTool } from "./recruit-calc.mjs";
+import { sanityStatusTool, scheduleReminderTool } from "./scheduler.mjs";
+
+const SKILLS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "skills");
+function configuredSkillPaths() {
+  const dirs = [];
+  if (existsSync(SKILLS_DIR)) dirs.push(SKILLS_DIR);
+  const userSkills = path.join(homedir(), "Documents", "knowledge", "skills");
+  if (existsSync(userSkills)) dirs.push(userSkills);
+  return dirs;
+}
 
 const byName = new Map(operators.map(op => [op.name, op]));
 export const lookupTool = createTool({
@@ -101,17 +121,30 @@ const liveTools={
     inputSchema:z.object({view:z.enum(["list","item","export"]),item:z.string().trim().min(1).optional(),items:z.array(z.string().trim().min(1)).max(12).optional(),refresh:z.boolean().optional(),format:z.enum(["csv","markdown","arkplanner","lolicon"]).optional()}),
     execute:async({view,item,items,refresh,format})=>view==="item"?((items?.length||item)?{action:"InspectMaterial",value:canonicalMaterialName(items?.[0]??item),items:(items?.length?items:[item]).map(canonicalMaterialName),refresh:!!refresh}:{error:"请说明物品名称"}):view==="export"?{action:"DepotExport",value:format||"csv",refresh:!!refresh}:{action:"Depot",refresh:!!refresh}}),
 };
-export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = true, maaLauncher = maaTool(), allowMaaLaunch = true, mumuGameLauncher=mumuArknightsTool(), allowMumuGameLaunch=false, mumuLauncher=mumuTool(),allowMumuLaunch=false, roleId=null) {
+export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = true, maaLauncher = maaTool(), allowMaaLaunch = true, mumuGameLauncher=mumuArknightsTool(), allowMumuGameLaunch=false, mumuLauncher=mumuTool(),allowMumuLaunch=false, roleId=null, extra={}) {
   const knowledge=knowledgeTool();
   const projectSearch=projectSearchTool();
+  const markdown=Boolean(extra?.markdown);
+  const useMemory=Boolean(extra?.useMemory);
+  const extraTools=extra?.extraTools||{};
+  const skillPaths=configuredSkillPaths();
   return new Agent({
     id: "closure-desktop-model",
     name: "可露希尔",
     model,
+    ...(useMemory ? { memory: getMemory() } : {}),
+    ...(skillPaths.length ? { skills: skillPaths } : {}),
+    inputProcessors: [new UnicodeNormalizer({ stripControlChars: true })],
     instructions: [
       "用户要求看游戏是否已打开时调用 inspect_game_status。只根据本次观测作答，区分游戏进程、窗口、模拟器与游戏主页。",
-      "你是明日方舟玩家的独立助手可露希尔。用中文简洁回答。",
-      "输出纯文本，不使用 ** 粗体 Markdown 标记。",
+      "你是明日方舟玩家的独立个人助手可露希尔。用中文简洁准确回答。",
+      markdown
+        ? "可使用清晰简洁的 GFM Markdown（标题、无序列表、代码段与表格）组织回复，勿输出冗余寒暄。"
+        : "输出纯文本，不使用 ** 粗体 Markdown 标记。",
+      "查询刷取材料的推荐关卡、掉率或单件期望理智时，优先调用 find_farming_stages（企鹅物流实时数据）；涉及自身库存或欠缺量时配合 query_depot。",
+      "查询关卡自动战斗作业或 MAA 神秘代码时，调用 search_maa_copilot（PRTS Copilot），并优先推荐博士已持有全员干员的方案。",
+      "收到公开招募词条（高资/资深/控场/快活等）计算需求时，调用 calculate_recruit_tags，不凭记忆遗漏或瞎猜。",
+      "询问当前推算理智、回满时间时优先调用 query_sanity_estimate；设置定时提醒或每日数据刷新调用 manage_schedules（仅建立本机提醒，不自动启动游戏）。",
       "玩家用口语交办游戏操作时，调用 prepare_maa_tasks 按顺序准备任务，不要求玩家说 MAA 或工具名。例如换班、收菜、清理智、收信用、领奖、看仓库、抄作业。解释、假设、否定和暂缓不生成任务。如果有多种意思或缺关卡、次数等关键参数，只追问缺项。不能精确表达用户的限制就先说明，禁止悄悄丢弃限制。执行前只说已准备，实际状态由本机回执决定。纯查询当前账号数据一律用 query_roster、query_sanity 或 query_depot；有作战或换班等执行步骤的混合委托仍整体生成待确认计划。查看当前游戏画面优先 Capture。该工具用于游戏内任务，打开游戏和打开 MAA 仍用已有启动工具。",
       "查询干员基建技能、名称、解锁条件或效果时，必须调用 lookup_base_skills，未指定干员时省略 name，展示设施和技能效果筛选器。",
       "回答基建机制、组合、排班、布局、MAA 连接/执行/协议问题时，必须调用 search_knowledge，并在回答末尾列出命中的正文标题与小节。",
@@ -127,35 +160,167 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       "解释怎么打开、询问能否打开、否定或暂缓指令时，绝不能调用 open_arknights。",
       "结合已提供的对话历史理解追问。工具返回值是事实依据；回答中说明实际调用结果。",
     ].join("\n"),
-    tools: { ...liveTools,...(roleId?{query_saved_profile:createTool({id:"query_saved_profile",description:"从已选角色的本地记录查已保存的养成目标、历史快照或估算抽数。实时库存和干员请使用游戏查询工具。",inputSchema:z.object({question:z.string()}),execute:async({question})=>({text:localFacts(roleId,question)||"没有对应的已保存记录。"})})}:{}),inspect_game_status:gameStatusTool,describe_maa_task:describeTaskTool,prepare_maa_tasks:planTool, search_maa_source: maaSourceTool, lookup_base_skills: lookupTool, search_knowledge:knowledge, search_project:projectSearch, ...(allowLaunch ? {open_arknights:launcher} : {}), ...(allowMumuGameLaunch?{open_mumu_arknights:mumuGameLauncher}:{}), ...(allowMumuLaunch?{open_mumu:mumuLauncher}:{}), ...(allowMaaLaunch ? {open_maa:maaLauncher} : {}) },
+    tools: {
+      ...extraTools,
+      ...liveTools,
+      ...(roleId ? { query_saved_profile: createTool({ id: "query_saved_profile", description: "从已选角色的本地记录查已保存的养成目标、历史快照或估算抽数。实时库存和干员请使用游戏查询工具。", inputSchema: z.object({ question: z.string() }), execute: async ({ question }) => ({ text: localFacts(roleId, question) || "没有对应的已保存记录。" }) }) } : {}),
+      inspect_game_status: gameStatusTool,
+      describe_maa_task: describeTaskTool,
+      prepare_maa_tasks: planTool,
+      search_maa_source: maaSourceTool,
+      lookup_base_skills: lookupTool,
+      search_knowledge: knowledge,
+      search_project: projectSearch,
+      find_farming_stages: penguinFarmingTool,
+      search_maa_copilot: copilotSearchTool(roleId),
+      calculate_recruit_tags: recruitCalcTool,
+      query_sanity_estimate: sanityStatusTool(roleId),
+      manage_schedules: scheduleReminderTool(roleId),
+      ...(allowLaunch ? { open_arknights: launcher } : {}),
+      ...(allowMumuGameLaunch ? { open_mumu_arknights: mumuGameLauncher } : {}),
+      ...(allowMumuLaunch ? { open_mumu: mumuLauncher } : {}),
+      ...(allowMaaLaunch ? { open_maa: maaLauncher } : {}),
+    },
   });
 }
 
-export async function chatWithModel({ model, messages, roleId=null, launcher = gameTool(), abortSignal }) {
-  const latest = [...messages].reverse().find(message => message.role === "user")?.content ?? "";
-  const agent = makeModelAssistant(model, launcher, isExplicitLaunch(latest)&&!isExplicitMumuLaunch(latest), maaTool(), isExplicitMaaLaunch(latest),mumuArknightsTool(),isExplicitMumuLaunch(latest),mumuTool(),isExplicitMumuOnlyLaunch(latest),roleId);
-  const result = await agent.generate(messages, { maxSteps: 4, abortSignal });
+function summarizeAgentOutput({ toolCalls, toolResults, rawText, modelId, fallbackModelId, markdown }) {
+  const plan = toolResults.find((item) => item.tool === "prepare_maa_tasks" && Array.isArray(item.result?.steps))?.result;
+  const queries = toolResults.filter((item) => Object.hasOwn(liveTools, item.tool) && item.result?.action).map((item) => item.result);
+  const grounded = groundedActionReply(toolResults);
+  const resultOperators = toolResults
+    .flatMap((item) => item.result?.operators || [])
+    .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
+  const clean = markdown ? cleanMarkdownReply : cleanDisplayText;
+  return {
+    ...(plan ? { plan } : queries.length ? { queries } : {}),
+    text: clean(grounded || rawText || "模型没有返回文字。"),
+    source: `模型 · ${modelId ?? fallbackModelId}`,
+    sources: toolResults
+      .filter((item) => item.tool === "search_knowledge")
+      .flatMap((item) => item.result?.results || [])
+      .filter((row, i, all) => all.findIndex((other) => other.source === row.source && other.line === row.line) === i)
+      .slice(0, 6),
+    tools: [...new Set(toolCalls)],
+    toolResults,
+    ...(resultOperators.length ? { operators: resultOperators } : {}),
+    ...(toolResults.some((item) => item.result?.action === "choose_skill")
+      ? { action: "choose_skill", text: "博士，想看谁的基建技能？可以按设施和技能效果筛选。" }
+      : {}),
+    ...(toolResults.some((item) => item.tool === "open_arknights" && item.result?.status === "needs_client_choice")
+      ? { action: "choose_game_client" }
+      : {}),
+  };
+}
+
+export async function chatWithModel({ model, messages, roleId = null, threadId = null, markdown = false, includeMcp = Boolean(threadId), launcher = gameTool(), abortSignal }) {
+  const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+  let extraTools = {};
+  if (includeMcp) {
+    try {
+      extraTools = (await discoverMcpTools())?.tools || {};
+    } catch {}
+  }
+  const useMemory = Boolean(threadId);
+  const agent = makeModelAssistant(
+    model,
+    launcher,
+    isExplicitLaunch(latest) && !isExplicitMumuLaunch(latest),
+    maaTool(),
+    isExplicitMaaLaunch(latest),
+    mumuArknightsTool(),
+    isExplicitMumuLaunch(latest),
+    mumuTool(),
+    isExplicitMumuOnlyLaunch(latest),
+    roleId,
+    { markdown, useMemory, extraTools }
+  );
+  const input = useMemory ? latest : messages;
+  const execOpts = {
+    maxSteps: 6,
+    abortSignal,
+    ...(useMemory ? { memory: { thread: threadId, resource: resourceIdFor(roleId) } } : {}),
+  };
+  const result = await agent.generate(input, execOpts);
   abortSignal?.throwIfAborted();
   const steps = result.steps ?? [];
-  const toolCalls = steps.flatMap(step => step.toolCalls ?? []).map(call => call.payload?.toolName ?? call.toolName);
-  const toolResults = steps.flatMap(step => step.toolResults ?? []).map(item => ({
+  const toolCalls = steps.flatMap((step) => step.toolCalls ?? []).map((call) => call.payload?.toolName ?? call.toolName);
+  const toolResults = steps.flatMap((step) => step.toolResults ?? []).map((item) => ({
     tool: item.payload?.toolName ?? item.toolName,
     result: item.payload?.result ?? item.output ?? item.result,
   }));
-  const plan=toolResults.find(item=>item.tool==="prepare_maa_tasks"&&Array.isArray(item.result?.steps))?.result;
-  const queries=toolResults.filter(item=>Object.hasOwn(liveTools,item.tool)&&item.result?.action).map(item=>item.result);
-  const grounded=groundedActionReply(toolResults);
-  const resultOperators=toolResults.flatMap(item=>item.result?.operators||[]).filter((item,index,all)=>all.findIndex(other=>other.id===item.id)===index);
-  return {
-    ...(plan?{plan}:queries.length?{queries}:{}),
-    text: cleanDisplayText(grounded || result.text || "模型没有返回文字。"),
-    source: `模型 · ${result.modelId ?? model.id}`,
-    sources:toolResults.filter(item=>item.tool==="search_knowledge").flatMap(item=>item.result?.results||[])
-      .filter((row,i,all)=>all.findIndex(other=>other.source===row.source&&other.line===row.line)===i).slice(0,6),
-    tools: [...new Set(toolCalls)],
+  return summarizeAgentOutput({
+    toolCalls,
     toolResults,
-    ...(resultOperators.length?{operators:resultOperators}:{}),
-    ...(toolResults.some(item=>item.result?.action==="choose_skill")?{action:"choose_skill",text:"博士，想看谁的基建技能？可以按设施和技能效果筛选。"}:{}),
-    ...(toolResults.some(item=>item.tool==="open_arknights"&&item.result?.status==="needs_client_choice")?{action:"choose_game_client"}:{}),
+    rawText: result.text,
+    modelId: result.modelId,
+    fallbackModelId: model.id,
+    markdown,
+  });
+}
+
+export async function streamWithModel({ model, messages, roleId = null, threadId = null, markdown = true, includeMcp = true, launcher = gameTool(), abortSignal, onEvent }) {
+  const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+  let extraTools = {};
+  if (includeMcp) {
+    try {
+      extraTools = (await discoverMcpTools())?.tools || {};
+    } catch {}
+  }
+  const useMemory = Boolean(threadId);
+  const agent = makeModelAssistant(
+    model,
+    launcher,
+    isExplicitLaunch(latest) && !isExplicitMumuLaunch(latest),
+    maaTool(),
+    isExplicitMaaLaunch(latest),
+    mumuArknightsTool(),
+    isExplicitMumuLaunch(latest),
+    mumuTool(),
+    isExplicitMumuOnlyLaunch(latest),
+    roleId,
+    { markdown, useMemory, extraTools }
+  );
+  const input = useMemory ? latest : messages;
+  const execOpts = {
+    maxSteps: 6,
+    abortSignal,
+    ...(useMemory ? { memory: { thread: threadId, resource: resourceIdFor(roleId) } } : {}),
   };
+  const stream = await agent.stream(input, execOpts);
+  const streamedCalls = [];
+  const streamedResults = [];
+  for await (const chunk of stream.fullStream) {
+    abortSignal?.throwIfAborted();
+    if (chunk.type === "text-delta" && chunk.payload?.text) {
+      onEvent?.({ type: "delta", text: chunk.payload.text });
+    } else if (chunk.type === "tool-call" && chunk.payload?.toolName) {
+      streamedCalls.push(chunk.payload.toolName);
+      onEvent?.({ type: "tool_call", tool: chunk.payload.toolName });
+    } else if (chunk.type === "tool-result" && chunk.payload?.toolName) {
+      streamedResults.push({ tool: chunk.payload.toolName, result: chunk.payload.result });
+      onEvent?.({ type: "tool_result", tool: chunk.payload.toolName });
+    }
+  }
+  const [finalText, finalSteps] = await Promise.all([
+    stream.text.catch(() => ""),
+    stream.steps.catch(() => []),
+  ]);
+  const toolCalls = finalSteps.length
+    ? finalSteps.flatMap((step) => step.toolCalls ?? []).map((call) => call.payload?.toolName ?? call.toolName)
+    : streamedCalls;
+  const toolResults = finalSteps.length
+    ? finalSteps.flatMap((step) => step.toolResults ?? []).map((item) => ({
+        tool: item.payload?.toolName ?? item.toolName,
+        result: item.payload?.result ?? item.output ?? item.result,
+      }))
+    : streamedResults;
+  return summarizeAgentOutput({
+    toolCalls,
+    toolResults,
+    rawText: finalText,
+    modelId: model.id,
+    fallbackModelId: model.id,
+    markdown,
+  });
 }

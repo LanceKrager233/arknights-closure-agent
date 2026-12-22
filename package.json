@@ -4,13 +4,24 @@
   "type": "module",
   "scripts": {
     "test": "node --test *.test.mjs",
-    "start": "node desk.mjs"
+    "start": "node desk.mjs",
+    "mcp": "node mcp-server.mjs",
+    "sync:gamedata": "node sync-gamedata.mjs"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
     "@mastra/ai-sdk": "1.12.2",
     "@mastra/core": "1.87.0",
     "@mastra/libsql": "1.33.0",
+    "@mastra/mcp": "^2.13.2",
+    "@mastra/memory": "^1.45.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "ai": "7.0.149",
+    "croner": "^11.2.0",
+    "dompurify": "^3.5.2",
+    "hono": "^5.0.5",
+    "marked": "^18.4.4",
+    "minisearch": "^7.2.0",
     "zod": "^4.0.0"
   }
 }

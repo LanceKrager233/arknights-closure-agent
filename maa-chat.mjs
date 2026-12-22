@@ -1,4 +1,5 @@
 import { recordAction,oldAction } from "./player-store.mjs";
+import { recordSanity } from "./scheduler.mjs";
 import {canonicalMaterialName,materialId,exportFormats,depotExport,inventoryCountReply,mergeInventoryRequest,readInventory,inventorySubject} from "./inventory.mjs";
 export {canonicalMaterialName,inventoryQuantitySubject,inventoryCountReply,inventoryReport} from "./inventory.mjs";
 import itemNames from "./data/item-names.json" with {type:"json"};
@@ -200,7 +201,7 @@ export function prepareReadQueries(queries){
 
 export function createChatRunner(bridge,port,runWake=wakeMaa){
   const jobs=new Map();let running,waking=false;
-  function state(j){return {rows:j.rows,id:j.id,status:j.status,text:j.text,summary:j.plan.summary,role:j.role,operators:j.status==="done"&&!j.countOnly?j.scans.OperBox?.data?.map(({id,name,elite,level})=>({id,name,elite,level})):undefined,inventory:j.status==="done"&&(j.inventoryQuery?.full||j.plan.steps.some(s=>["Depot","DepotExport"].includes(s.action)))?j.scans.Depot?.data:undefined,exports:Object.keys(j.exports||{}),exportFiles:j.status!=="running"&&Object.keys(j.exports).length?j.exports:undefined,scanKinds:Object.keys(j.scans),image:j.image?"/maa/chat-image/"+j.id:null,result:j.result?"/maa/chat-result/"+j.id:null};}
+  function state(j){return {rows:j.rows,id:j.id,status:j.status,text:j.text,summary:j.plan.summary,role:j.role,sanity:j.sanity,operators:j.status==="done"&&!j.countOnly?j.scans.OperBox?.data?.map(({id,name,elite,level})=>({id,name,elite,level})):undefined,inventory:j.status==="done"&&(j.inventoryQuery?.full||j.plan.steps.some(s=>["Depot","DepotExport"].includes(s.action)))?j.scans.Depot?.data:undefined,exports:Object.keys(j.exports||{}),exportFiles:j.status!=="running"&&Object.keys(j.exports).length?j.exports:undefined,scanKinds:Object.keys(j.scans),image:j.image?"/maa/chat-image/"+j.id:null,result:j.result?"/maa/chat-result/"+j.id:null};}
   async function core(j,step,sequence){
     let entry=await findMaaEntry();
     if(!entry)throw Error("没有找到已安装的 MAA。");
@@ -226,7 +227,7 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
       await writeFile(path.join(dir,"request.json"),JSON.stringify({type:coreType,params,sequence,recruitCalc:step.action==="RecruitCalc"}));
       if(j.cancelled)return;
       await run("python",["-I",fileURLToPath(new URL("./maa-wakeup.py",import.meta.url)),path.dirname(entry),"auto","auto","",dir],{windowsHide:true,timeout:4*3600000});
-      if(step.action==="ReadSanity"){j.image=await readFile(path.join(dir,"screen.png"));const [value,max]=JSON.parse(await readFile(path.join(dir,"sanity.json"),"utf8"));j.detail="博士！你现在的理智是 "+value+" / "+max+"。";}
+      if(step.action==="ReadSanity"){j.image=await readFile(path.join(dir,"screen.png"));const [value,max]=JSON.parse(await readFile(path.join(dir,"sanity.json"),"utf8"));const at=Date.now();j.sanity={current:value,max,at};if(j.role)try{recordSanity(j.role,value,max,at);}catch{}j.detail="博士！你现在的理智是 "+value+" / "+max+"。";}
       if(step.action==="Capture")j.image=await readFile(path.join(dir,"screen.png"));
       if(step.action==="RecruitCalc"){
         const data=JSON.parse(await readFile(path.join(dir,"recruit.json"),"utf8"));

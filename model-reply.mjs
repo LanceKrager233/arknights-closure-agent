@@ -1,7 +1,13 @@
-import {createInlineThinkingFilter, INTERNAL_ANSWER_MARKERS} from "./vendor/agent-answer.ts";
+import { createInlineThinkingFilter, INTERNAL_ANSWER_MARKERS } from "./vendor/agent-answer.ts";
 
 export function cleanDisplayText(text) {
   const visible = createInlineThinkingFilter()(text).replace(/\*\*/g, "").trim();
+  if (INTERNAL_ANSWER_MARKERS.test(visible)) return "模型返回了内部工具信息，请重新提问。";
+  return visible || "模型没有返回可显示的文字。";
+}
+
+export function cleanMarkdownReply(text) {
+  const visible = createInlineThinkingFilter()(String(text ?? "")).trim();
   if (INTERNAL_ANSWER_MARKERS.test(visible)) return "模型返回了内部工具信息，请重新提问。";
   return visible || "模型没有返回可显示的文字。";
 }

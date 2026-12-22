@@ -1,364 +1,1009 @@
-import { asksGameStatus, inspectGame } from "./game-status.mjs";
-import { roles,roleById,addRole,eraseRole,listGoals,addGoal,removeGoal,saveScans,snapshot,localFacts,reserveInput } from "./player-store.mjs";
-import { modelHistory } from "./chat-context.mjs";
-import { gachaAction,gachaReply,discardGachaPreview } from "./gacha-service.mjs";
-import { modelErrorText } from "./model-reply.mjs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { Hono } from "hono";
+import { serve } from "@hono/node-server";
+import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
+
+import { asksGameStatus, inspectGame } from "./game-status.mjs";
+import {
+  roles,
+  roleById,
+  addRole,
+  eraseRole,
+  listGoals,
+  addGoal,
+  removeGoal,
+  saveScans,
+  snapshot,
+  localFacts,
+  reserveInput,
+  closePlayerStore,
+} from "./player-store.mjs";
+import { modelHistory } from "./chat-context.mjs";
+import { gachaAction, gachaReply, discardGachaPreview } from "./gacha-service.mjs";
+import { modelErrorText } from "./model-reply.mjs";
 import { endfieldChat } from "./endfield-agent.mjs";
 import { accountAction } from "./riic-account.mjs";
 import { createChatRunner, prepareReadQueries, localPlan } from "./maa-chat.mjs";
-import {searchKnowledge} from "./knowledge.mjs";
-import {parseInventoryRequest,inventorySubject,readInventory} from "./inventory.mjs";
+import { searchKnowledge } from "./knowledge.mjs";
+import { parseInventoryRequest, inventorySubject, readInventory } from "./inventory.mjs";
 import { connectMaa, connectionNote, nativeCommand, nativeActions, maaConnected } from "./maa-connection.mjs";
 import { createMaaBridge, maaActions } from "./maa-bridge.mjs";
-import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
-import { chatWithModel, makeAssistant } from "./assistant.mjs";
-
+import { chatWithModel, streamWithModel, makeAssistant } from "./assistant.mjs";
 import { manualGameEntry } from "./desktop-game.mjs";
 import { manualMaaEntry } from "./desktop-maa.mjs";
 import { clearModelSettings, publicModelSettings, readModelSettings, saveModelSettings } from "./model-settings.mjs";
-import skills from "./data/building-skill-catalog.json" with {type:"json"};
-import operators from "./data/operator-catalog.json" with {type:"json"};
-import path from "node:path";
+import {
+  closeMemoryStores,
+  deleteMemoryThread,
+  listMemoryThreads,
+  readMemoryThread,
+  readWorkingMemory,
+  writeWorkingMemory,
+} from "./memory-store.mjs";
+import {
+  addRemoteMcpServer,
+  disconnectMcpHub,
+  listMcpStatus,
+  removeMcpServer,
+  toggleMcpPreset,
+} from "./mcp-hub.mjs";
+import { calculateRecruitTags, formatRecruitReply } from "./recruit-calc.mjs";
+import { findFarmingStages, formatFarmingReply } from "./penguin-stats.mjs";
+import { searchCopilots, downloadCopilotJson, formatCopilotReply } from "./copilot-search.mjs";
+import {
+  createSchedule,
+  deleteSchedule,
+  estimateSanity,
+  listSchedules,
+  recordSanity,
+  startScheduler,
+  stopScheduler,
+  subscribeSchedulerEvents,
+  toggleSchedule,
+  validateCron,
+} from "./scheduler.mjs";
+
+import skills from "./data/building-skill-catalog.json" with { type: "json" };
+import operators from "./data/operator-catalog.json" with { type: "json" };
+import aliasCatalog from "./data/operator-aliases.json" with { type: "json" };
 
 let port = Number(process.env.RIIC_BUTLER_PORT || 5218);
-let origin,chatRunner;
-import aliasCatalog from "./data/operator-aliases.json" with {type:"json"};
-const operatorAliases = new Map(aliasCatalog.entries.flatMap(({aliases,names}) =>
-  aliases.map(alias => [alias.toLowerCase(), names])));
-const aliasPattern = new RegExp([...operatorAliases.keys()].sort((a,b) => b.length-a.length).join("|"), "giu");
-const maaBridge=createMaaBridge();
-function proposal(plan,role){
-  const job=chatRunner.propose(plan,role);
-  return {source:"MAA 任务",text:"已准备："+job.summary+"。回复「开始」或「执行」运行，回复「取消」放弃。",job};
-}
-const allActions={...maaActions,...nativeActions};
-let nativeBusy=false;
+let origin = "";
+let chatRunner;
+let nativeBusy = false;
+
+const maaBridge = createMaaBridge();
+const allActions = { ...maaActions, ...nativeActions };
 const assistant = makeAssistant();
+
+const operatorAliases = new Map(
+  aliasCatalog.entries.flatMap(({ aliases, names }) => aliases.map((alias) => [alias.toLowerCase(), names]))
+);
+const aliasPattern = new RegExp(
+  [...operatorAliases.keys()].sort((a, b) => b.length - a.length).join("|"),
+  "giu"
+);
+
+function proposal(plan, role) {
+  const job = chatRunner.propose(plan, role);
+  return { source: "MAA 任务", text: "已准备：" + job.summary + "。回复「开始」或「执行」运行，回复「取消」放弃。", job };
+}
+
 const files = new Map([
-  ...["gacha-ui.mjs","gacha-analysis.mjs","gacha.css"].map(name=>["/"+name,[name.endsWith(".css")?"text/css":"text/javascript",new URL("./"+name,import.meta.url)]]),
-  ["/chat-context.mjs",["text/javascript; charset=utf-8",new URL("./chat-context.mjs",import.meta.url)]],
-  ...["catalog-ui.js","catalog.css","data/item-names.json","data/material-aliases.json","data/operator-aliases.json"].map(file=>["/"+file,[file.endsWith(".js")?"text/javascript":file.endsWith(".css")?"text/css":"application/json",new URL("./"+file,import.meta.url)]]),
-  ["/workspace-ui.mjs",["text/javascript; charset=utf-8",new URL("./workspace-ui.mjs",import.meta.url)]],
+  ...["gacha-ui.mjs", "gacha-analysis.mjs", "gacha.css"].map((name) => [
+    "/" + name,
+    [name.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", new URL("./" + name, import.meta.url)],
+  ]),
+  ["/chat-context.mjs", ["text/javascript; charset=utf-8", new URL("./chat-context.mjs", import.meta.url)]],
+  ["/workspace-ui.mjs", ["text/javascript; charset=utf-8", new URL("./workspace-ui.mjs", import.meta.url)]],
+  ["/closure-enhancements.mjs", ["text/javascript; charset=utf-8", new URL("./closure-enhancements.mjs", import.meta.url)]],
+  ["/vendor/marked.esm.js", ["text/javascript; charset=utf-8", new URL("./node_modules/marked/lib/marked.esm.js", import.meta.url)]],
+  ["/vendor/purify.es.mjs", ["text/javascript; charset=utf-8", new URL("./node_modules/dompurify/dist/purify.es.mjs", import.meta.url)]],
+  ...[
+    "catalog-ui.js",
+    "catalog.css",
+    "data/item-names.json",
+    "data/material-aliases.json",
+    "data/operator-aliases.json",
+    "data/recruit-pool.json",
+  ].map((file) => [
+    "/" + file,
+    [file.endsWith(".js") ? "text/javascript; charset=utf-8" : file.endsWith(".css") ? "text/css; charset=utf-8" : "application/json; charset=utf-8", new URL("./" + file, import.meta.url)],
+  ]),
   ["/", ["text/html; charset=utf-8", new URL("./desk.html", import.meta.url)]],
   ["/closure.webp", ["image/webp", new URL("./public/closure.webp", import.meta.url)]],
 ]);
-const portraits=new Map(operators.map(op=>[op.id,new URL("./public/operator-portraits/"+path.basename(new URL(op.portrait,"http://local").pathname),import.meta.url)]));
-// Static, bundled data only. Account, chat and scan responses are never cached.
-const catalog = Buffer.from(JSON.stringify({operators,skills}));
+
+const portraits = new Map(
+  operators.map((op) => [
+    op.id,
+    new URL("./public/operator-portraits/" + path.basename(new URL(op.portrait, "http://local").pathname), import.meta.url),
+  ])
+);
+
+const catalog = Buffer.from(JSON.stringify({ operators, skills }));
 const compressedCatalog = gzipSync(catalog);
-const catalogTag = 'W/"'+createHash("sha256").update(catalog).digest("base64url")+'"';
-const server = createServer(async (req,res) => {
-  const send = (status,type,data,cache="no-store") => {
-    if(res.destroyed)return;
-    res.writeHead(status,{"Content-Type":type,"Cache-Control":cache,"X-Frame-Options":"DENY","X-Content-Type-Options":"nosniff"});
-    res.end(data);
-  };
-  const fail=(status,text,source="请求失败")=>send(status,"application/json",JSON.stringify({text,error:text,source}));
+const catalogTag = 'W/"' + createHash("sha256").update(catalog).digest("base64url") + '"';
+
+const app = new Hono();
+
+function jsonRes(c, status, payload, cache = "no-store") {
+  return c.newResponse(typeof payload === "string" ? payload : JSON.stringify(payload), status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": cache,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+}
+
+function fail(c, status, text, source = "请求失败") {
+  return jsonRes(c, status, { text, error: text, source });
+}
+
+function textRes(c, status, body, type = "text/plain; charset=utf-8", cache = "no-store") {
+  return c.newResponse(body, status, {
+    "Content-Type": type,
+    "Cache-Control": cache,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+}
+
+app.use("*", async (c, next) => {
+  if (c.req.header("host") !== "127.0.0.1:" + port) {
+    return textRes(c, 403, "Forbidden");
+  }
+  await next();
+  c.header("X-Frame-Options", "DENY");
+  c.header("X-Content-Type-Options", "nosniff");
+  if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
+});
+
+function requireBrowserOriginJson(c) {
+  if (c.req.header("origin") !== origin || c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json") {
+    return fail(c, 403, "请从本机助手页面操作。");
+  }
+  return null;
+}
+
+const originJsonGuard = async (c, next) => requireBrowserOriginJson(c) ?? next();
+
+function limitBytes(maxSize, overMessage, asJson = true) {
+  return bodyLimit({
+    maxSize,
+    onError: (c) => (asJson ? fail(c, 413, overMessage) : textRes(c, 413, overMessage)),
+  });
+}
+
+async function parseJsonObject(c) {
   try {
-    if (req.headers.host !== "127.0.0.1:"+port) return send(403,"text/plain","Forbidden");
-    if(req.method==="GET" && req.url.startsWith("/account/callback?")){
-      const args=Object.fromEntries(new URL(req.url,origin).searchParams);
-      try{await accountAction("callback",args,port);res.writeHead(303,{Location:"/#account","Cache-Control":"no-store","Referrer-Policy":"no-referrer"});res.end();}
-      catch(e){send(400,"text/plain; charset=utf-8",e.message);}
-      return;
+    const data = await c.req.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "请求格式错误。" };
+    return { data };
+  } catch {
+    return { error: "请求格式错误。" };
+  }
+}
+
+// Static assets & callbacks
+app.get("/account/callback", async (c) => {
+  const args = c.req.query();
+  try {
+    await accountAction("callback", args, port);
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/#account",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch (e) {
+    return textRes(c, 400, e.message);
+  }
+});
+
+app.get("/skill-catalog", (c) => {
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-cache",
+    ETag: catalogTag,
+    Vary: "Accept-Encoding",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (c.req.header("if-none-match") === catalogTag) {
+    return c.newResponse(null, 304, headers);
+  }
+  const gzip = c.req.header("accept-encoding")?.split(",").some((v) => v.trim() === "gzip");
+  if (gzip) headers["Content-Encoding"] = "gzip";
+  return c.newResponse(gzip ? compressedCatalog : catalog, 200, headers);
+});
+
+app.get("/item-icons/:file", async (c) => {
+  const match = /^([a-z0-9_-]+)\.webp$/i.exec(c.req.param("file"));
+  if (!match) return textRes(c, 404, "Not found");
+  const bytes = await readFile(new URL("./public/item-icons/" + match[1] + ".webp", import.meta.url)).catch(() => null);
+  return bytes ? textRes(c, 200, bytes, "image/webp", "private, max-age=86400") : textRes(c, 404, "Not found");
+});
+
+app.get("/operator-portrait/:id", async (c) => {
+  const id = c.req.param("id");
+  const file =
+    portraits.get(id) || (/^char_\d+_amiya\d*$/.test(id) ? portraits.get("char_002_amiya") : undefined);
+  const bytes = file ? await readFile(file).catch(() => null) : null;
+  return bytes ? textRes(c, 200, bytes, "image/webp", "private, max-age=86400") : textRes(c, 404, "Not found");
+});
+
+for (const [routePath, [type, file]] of files.entries()) {
+  app.get(routePath, async (c) => textRes(c, 200, await readFile(file), type));
+}
+
+// MAA endpoints
+app.get("/maa/chat-export/:id/:fmt", (c) => {
+  const { id, fmt } = c.req.param();
+  if (!/^[a-f0-9-]{36}$/.test(id) || !["csv", "markdown", "arkplanner", "lolicon"].includes(fmt)) {
+    return textRes(c, 404, "导出已过期");
+  }
+  const file = chatRunner.exportFile(id, fmt);
+  if (file === undefined) return textRes(c, 404, "导出已过期");
+  const ext = { csv: "csv", markdown: "md" }[fmt] || "json";
+  return c.newResponse(file, 200, {
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename="Arknights_Depot_${fmt}.${ext}"`,
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+});
+
+app.get("/maa/chat-image/:id", (c) => {
+  const id = c.req.param("id");
+  if (!/^[a-f0-9-]{36}$/.test(id)) return textRes(c, 404, "结果已过期");
+  const bytes = chatRunner.artifact(id, "image");
+  return bytes ? textRes(c, 200, bytes, "image/png") : textRes(c, 404, "结果已过期");
+});
+
+app.get("/maa/chat-result/:id", (c) => {
+  const id = c.req.param("id");
+  if (!/^[a-f0-9-]{36}$/.test(id)) return textRes(c, 404, "结果已过期");
+  const bytes = chatRunner.artifact(id, "result");
+  return bytes ? jsonRes(c, 200, bytes) : textRes(c, 404, "结果已过期");
+});
+
+app.get("/maa/chat-status/:id", (c) => {
+  const id = c.req.param("id");
+  if (!/^[a-f0-9-]{36}$/.test(id)) return jsonRes(c, 404, {});
+  const job = chatRunner.inspect(id);
+  return jsonRes(c, job ? 200 : 404, job || {});
+});
+
+app.get("/maa/state", (c) => jsonRes(c, 200, { ...maaBridge.state(), connectionNote: connectionNote(), actions: allActions }));
+
+app.get("/maa/screenshot", (c) => {
+  const image = maaBridge.image();
+  return image ? textRes(c, 200, image, "image/png") : textRes(c, 404, "暂无截图");
+});
+
+for (const endpoint of ["/maa/poll", "/maa/report", "/maa/queue", "/maa/connect"]) {
+  const maxBytes = endpoint === "/maa/report" ? 32 * 1024 * 1024 : 8192;
+  const maaPreCheck = async (c, next) => {
+    const browserOrigin = c.req.header("origin");
+    if ((["/maa/queue", "/maa/connect"].includes(endpoint) || browserOrigin) && browserOrigin !== origin) {
+      return textRes(c, 403, "Forbidden");
     }
-    if (req.method === "GET" && files.has(req.url)) {
-      const [type,file] = files.get(req.url);
-      return send(200,type,await readFile(file));
+    if (c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json") {
+      return textRes(c, 415, "Expected JSON");
     }
-    if(req.method==="GET"&&req.url==="/skill-catalog"){
-      res.setHeader("ETag",catalogTag);
-      res.setHeader("Vary","Accept-Encoding");
-      if(req.headers["if-none-match"]===catalogTag)return send(304,"application/json",undefined,"private, no-cache");
-      const gzip=req.headers["accept-encoding"]?.split(",").some(v=>v.trim()==="gzip");
-      if(gzip)res.setHeader("Content-Encoding","gzip");
-      return send(200,"application/json",gzip?compressedCatalog:catalog,"private, no-cache");
-    }
-    const icon=/^\/item-icons\/([a-z0-9_-]+)\.webp$/i.exec(req.url);
-    if(req.method==="GET"&&(icon||req.url.startsWith("/operator-portrait/"))){
-      const id=req.url.slice("/operator-portrait/".length);
-      const file=icon?new URL("./public/item-icons/"+icon[1]+".webp",import.meta.url):
-        portraits.get(id)||(/^char_\d+_amiya\d*$/.test(id)?portraits.get("char_002_amiya"):undefined);
-      const bytes=file&&await readFile(file).catch(()=>null);
-      return bytes?send(200,"image/webp",bytes,"private, max-age=86400"):send(404,"text/plain","Not found");
-    }
-    if (req.method === "GET" && req.url === "/model-settings") return send(200,"application/json",JSON.stringify(await publicModelSettings()));
-    const download=/^\/maa\/chat-export\/([a-f0-9-]{36})\/(csv|markdown|arkplanner|lolicon)$/.exec(req.url);
-    if(req.method==="GET"&&download){
-      const file=chatRunner.exportFile(download[1],download[2]);
-      if(file===undefined)return send(404,"text/plain","导出已过期");
-      const ext=({csv:"csv",markdown:"md"})[download[2]]||"json";
-      res.setHeader("Content-Disposition",'attachment; filename="Arknights_Depot_'+download[2]+'.'+ext+'"');
-      return send(200,"application/octet-stream",file);
-    }
-    const artifact=/^\/maa\/chat-(image|result)\/([a-f0-9-]{36})$/.exec(req.url);
-    if(req.method==="GET"&&artifact){
-      const bytes=chatRunner.artifact(artifact[2],artifact[1]);
-      return bytes?send(200,artifact[1]==="image"?"image/png":"application/json",bytes):send(404,"text/plain","结果已过期");
-    }
-    const jobPath=/^\/maa\/chat-status\/([a-f0-9-]{36})$/.exec(req.url);
-    if(req.method==="GET"&&jobPath){
-      const job=chatRunner.inspect(jobPath[1]);return send(job?200:404,"application/json",JSON.stringify(job||{}));
-    }
-    if(req.method==="GET" && req.url==="/maa/state")return send(200,"application/json",JSON.stringify({...maaBridge.state(),connectionNote:connectionNote(),actions:allActions}));
-    if(req.method==="GET" && req.url.startsWith("/maa/screenshot?")){
-      const image=maaBridge.image();return image?send(200,"image/png",image):send(404,"text/plain","暂无截图");
-    }
-    if(req.method==="POST" && ["/maa/poll","/maa/report","/maa/queue","/maa/connect"].includes(req.url)){
-      const browserOrigin=req.headers.origin;
-      if((["/maa/queue","/maa/connect"].includes(req.url)||browserOrigin)&&browserOrigin!==origin)return send(403,"text/plain","Forbidden");
-      if(req.headers["content-type"]?.split(";")[0]!=="application/json")return send(415,"text/plain","Expected JSON");
-      const parts=[];let size=0;const limit=req.url==="/maa/report"?32*1024*1024:8192;
-      for await(const part of req){size+=part.length;if(size>limit)return send(413,"text/plain","Too large");parts.push(part);}
-      try{
-        const data=JSON.parse(Buffer.concat(parts));
-        if(req.url==="/maa/connect")return send(200,"application/json",JSON.stringify(maaBridge.state().online?{message:"MAA 已连接。"}:await connectMaa(port)));
-        if(req.url==="/maa/queue" && chatRunner.waking && !["HeartBeat","StopTask"].includes(data.type))
-          throw Error("正在唤醒游戏，请等唤醒结束后再执行游戏任务。");
-        if(req.url==="/maa/queue" && Object.hasOwn(nativeActions,data.type)){
-          if(nativeBusy)throw Error("正在操作 MAA，请稍候。");
-          nativeBusy=true;
-          try{await nativeCommand("run",port,nativeActions[data.type]);}
-          catch{throw Error("未能调用 MAA 的单次运行。请确认 MAA 空闲、任务名称匹配，并使用相同权限运行可露希尔。");}
-          finally{nativeBusy=false;}
-          return send(200,"application/json",JSON.stringify({message:"已调用 MAA 单次运行："+nativeActions[data.type]+"，进度见 MAA。"}));
-        }
-        const result=req.url==="/maa/poll"?maaBridge.poll(data):req.url==="/maa/report"?maaBridge.report(data):maaBridge.enqueue(data);
-        if(req.url==="/maa/poll"&&maaBridge.state().online)maaConnected();
-        return send(200,"application/json",JSON.stringify(result??{}));
-      }catch(error){return send(400,"application/json",JSON.stringify({error:error.message}));}
-    }
-    if(!["POST","DELETE"].includes(req.method) || !["/chat", "/game-entry/official", "/game-entry/emulator", "/maa-entry", "/model-settings","/account","/player","/gacha"].includes(req.url)) return send(404,"text/plain","Not found");
-    if(req.method==="DELETE"&&req.url!=="/model-settings")return fail(405,"请求方法不支持。");
-    if(req.headers.origin !== origin || req.headers["content-type"]?.split(";")[0] !== "application/json") return fail(403,"请从本机助手页面操作。");
-    if (req.url.startsWith("/game-entry/")) {
-      const kind=req.url.endsWith("/emulator")?"emulator":"official";
-      const entry = await manualGameEntry(kind);
-      return send(200,"application/json", JSON.stringify({entry,kind}));
-    }
-    if(req.url==="/maa-entry"){const entry=await manualMaaEntry();return send(200,"application/json",JSON.stringify({entry}));}
-    const chunks=[]; let size=0;
-    const limit=req.url==="/gacha"?16*1024*1024+1024:req.url==="/chat"?160*1024:32768;
-    for await(const chunk of req){size+=chunk.length;if(size>limit)return fail(413,req.url==="/gacha"?"请使用 16 MB 以内的文件。":"请求过长，请缩短内容或新建会话。");chunks.push(chunk);}
-    let data;
-    try {data=JSON.parse(Buffer.concat(chunks));} catch { return fail(400,"请求格式错误。"); }
-    if(!data||typeof data!=="object"||Array.isArray(data))return fail(400,"请求格式错误。");
-    if(req.url==="/gacha"){
-      try{
-        const value=await gachaAction(data);
-        return send(200,"application/json",JSON.stringify({value}));
-      }catch(error){
-        return fail(400,error.code?.startsWith("ERR_SQLITE")?"本机抽卡数据库暂时无法访问，请重试。":error.message,"抽卡分析");
+    return next();
+  };
+  app.post(endpoint, maaPreCheck, limitBytes(maxBytes, "Too large", false), async (c) => {
+    try {
+      const data = await c.req.json();
+      if (endpoint === "/maa/connect") {
+        return jsonRes(c, 200, maaBridge.state().online ? { message: "MAA 已连接。" } : await connectMaa(port));
       }
-    }
-    if(req.url==="/player"&&req.method==="POST"){
-      try{
-        let value;
-        switch(data.action){
-          case "roles":value=roles();break;
-          case "addRole":value=addRole(data.game,data.server,data.uid);break;
-          case "eraseRole":eraseRole(data.role);discardGachaPreview(data.role);break;
-          case "goals":value=listGoals(data.role);break;
-          case "addGoal":addGoal(data.role,data.title,data.reserves??reserveInput(data.item,data.count));break;
-          case "removeGoal":removeGoal(data.role,data.id);break;
-          case "saveScan":{
-            const scans=chatRunner.scans(data.job);if(!scans.length)throw Error("没有可归档的完整识别结果。");
-            const role=roleById(data.role);
-            if(!role || scans.some(scan=>scan.role!==role.id||role.server!==scan.client))throw Error("识别客户端与所选角色不匹配，请检查区服和角色。");
-            saveScans(role.id,scans);break;
-          }
-          case "summary":{
-            if(!roleById(data.role))throw Error("请选择角色。");
-            value=Object.fromEntries(["OperBox","Depot"].map(k=>{const s=snapshot(data.role,k);return [k,s?{observed:s.observed,count:Object.keys(s.data).length}:null];}));break;
-          }
-          default:throw Error("未知档案操作。");
+      if (endpoint === "/maa/queue" && chatRunner.waking && !["HeartBeat", "StopTask"].includes(data.type)) {
+        throw Error("正在唤醒游戏，请等唤醒结束后再执行游戏任务。");
+      }
+      if (endpoint === "/maa/queue" && Object.hasOwn(nativeActions, data.type)) {
+        if (nativeBusy) throw Error("正在操作 MAA，请稍候。");
+        nativeBusy = true;
+        try {
+          await nativeCommand("run", port, nativeActions[data.type]);
+        } catch {
+          throw Error("未能调用 MAA 的单次运行。请确认 MAA 空闲、任务名称匹配，并使用相同权限运行可露希尔。");
+        } finally {
+          nativeBusy = false;
         }
-        return send(200,"application/json",JSON.stringify({value:value??true}));
-      }catch(e){return send(400,"application/json",JSON.stringify({error:e.message}));}
+        return jsonRes(c, 200, { message: "已调用 MAA 单次运行：" + nativeActions[data.type] + "，进度见 MAA。" });
+      }
+      const result =
+        endpoint === "/maa/poll"
+          ? maaBridge.poll(data)
+          : endpoint === "/maa/report"
+            ? maaBridge.report(data)
+            : maaBridge.enqueue(data);
+      if (endpoint === "/maa/poll" && maaBridge.state().online) maaConnected();
+      return jsonRes(c, 200, result ?? {});
+    } catch (error) {
+      return jsonRes(c, 400, { error: error.message });
     }
-    if(req.url==="/account" && req.method==="POST"){
-      if(!["login","profile","wallet","order","logout"].includes(data.action))return send(400,"application/json","{}");
-      try{return send(200,"application/json",JSON.stringify(await accountAction(data.action,data,port)));}
-      catch(e){return send(400,"application/json",JSON.stringify({error:e.message}));}
+  });
+}
+
+// Model settings, entries, player, gacha, account
+app.get("/model-settings", async (c) => jsonRes(c, 200, await publicModelSettings()));
+
+app.delete("/model-settings", originJsonGuard, async (c) => {
+  await clearModelSettings();
+  return jsonRes(c, 200, { configured: false });
+});
+
+app.post("/model-settings", originJsonGuard, limitBytes(32768, "请求过长，请缩短内容或新建会话。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    return jsonRes(c, 200, await saveModelSettings(data));
+  } catch (e) {
+    return fail(c, 400, /^(请填写|更换服务商|模型地址|模型密钥)/.test(e.message) ? e.message : "保存失败，请检查密钥和本机配置。");
+  }
+});
+
+app.post("/game-entry/:kind", originJsonGuard, async (c) => {
+  const rawKind = c.req.param("kind");
+  if (!["official", "emulator"].includes(rawKind)) return textRes(c, 404, "Not found");
+  const entry = await manualGameEntry(rawKind);
+  return jsonRes(c, 200, { entry, kind: rawKind });
+});
+
+app.post("/maa-entry", originJsonGuard, async (c) => {
+  const entry = await manualMaaEntry();
+  return jsonRes(c, 200, { entry });
+});
+
+app.post("/gacha", originJsonGuard, limitBytes(16 * 1024 * 1024 + 1024, "请使用 16 MB 以内的文件。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    return jsonRes(c, 200, { value: await gachaAction(data) });
+  } catch (err) {
+    return fail(c, 400, err.code?.startsWith("ERR_SQLITE") ? "本机抽卡数据库暂时无法访问，请重试。" : err.message, "抽卡分析");
+  }
+});
+
+app.post("/player", originJsonGuard, limitBytes(32768, "请求过长，请缩短内容或新建会话。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    let value;
+    switch (data.action) {
+      case "roles":
+        value = roles();
+        break;
+      case "addRole":
+        value = addRole(data.game, data.server, data.uid);
+        break;
+      case "eraseRole":
+        eraseRole(data.role);
+        discardGachaPreview(data.role);
+        break;
+      case "goals":
+        value = listGoals(data.role);
+        break;
+      case "addGoal":
+        addGoal(data.role, data.title, data.reserves ?? reserveInput(data.item, data.count));
+        break;
+      case "removeGoal":
+        removeGoal(data.role, data.id);
+        break;
+      case "saveScan": {
+        const scans = chatRunner.scans(data.job);
+        if (!scans.length) throw Error("没有可归档的完整识别结果。");
+        const role = roleById(data.role);
+        if (!role || scans.some((scan) => scan.role !== role.id || role.server !== scan.client)) {
+          throw Error("识别客户端与所选角色不匹配，请检查区服和角色。");
+        }
+        saveScans(role.id, scans);
+        break;
+      }
+      case "summary": {
+        if (!roleById(data.role)) throw Error("请选择角色。");
+        value = Object.fromEntries(
+          ["OperBox", "Depot"].map((k) => {
+            const s = snapshot(data.role, k);
+            return [k, s ? { observed: s.observed, count: Object.keys(s.data).length } : null];
+          })
+        );
+        break;
+      }
+      default:
+        throw Error("未知档案操作。");
     }
-    if (req.url === "/model-settings") {
-      if (req.method === "DELETE") { await clearModelSettings(); return send(200,"application/json",JSON.stringify({configured:false})); }
+    return jsonRes(c, 200, { value: value ?? true });
+  } catch (e) {
+    return jsonRes(c, 400, { error: e.message });
+  }
+});
+
+app.post("/account", originJsonGuard, limitBytes(32768, "请求过长，请缩短内容或新建会话。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  if (!["login", "profile", "wallet", "order", "logout"].includes(data.action)) return jsonRes(c, 400, {});
+  try {
+    return jsonRes(c, 200, await accountAction(data.action, data, port));
+  } catch (e) {
+    return jsonRes(c, 400, { error: e.message });
+  }
+});
+
+// Personal Agent features: Memory / Threads / MCP / Scheduler / Sanity / Recruit / Copilot
+app.get("/memory", async (c) => {
+  try {
+    const roleId = c.req.query("role") || null;
+    const threadId = c.req.query("thread") || "main";
+    return jsonRes(c, 200, await readWorkingMemory(roleId, threadId));
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+app.post("/memory", originJsonGuard, limitBytes(32768, "记忆内容过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    return jsonRes(c, 200, await writeWorkingMemory(data.content || "", data.role || null, data.thread || "main"));
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.get("/threads", async (c) => {
+  try {
+    const roleId = c.req.query("role") || null;
+    return jsonRes(c, 200, await listMemoryThreads(roleId));
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+app.get("/threads/:id", async (c) => {
+  try {
+    const roleId = c.req.query("role") || null;
+    return jsonRes(c, 200, await readMemoryThread(c.req.param("id"), roleId));
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+app.delete("/threads/:id", originJsonGuard, async (c) => {
+  try {
+    return jsonRes(c, 200, await deleteMemoryThread(c.req.param("id")));
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.get("/mcp", async (c) => {
+  try {
+    const refresh = c.req.query("refresh") === "1";
+    return jsonRes(c, 200, await listMcpStatus({ refresh }));
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+app.post("/mcp", originJsonGuard, limitBytes(32768, "配置内容过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    if (data.action === "togglePreset") await toggleMcpPreset(data.id, data.enabled);
+    else if (data.action === "addServer") await addRemoteMcpServer(data);
+    else if (data.action === "removeServer") await removeMcpServer(data.id);
+    return jsonRes(c, 200, await listMcpStatus({ refresh: data.action !== "removeServer" }));
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.get("/sanity", (c) => {
+  const roleId = c.req.query("role") || null;
+  if (!roleId) return jsonRes(c, 200, { estimate: null });
+  return jsonRes(c, 200, { estimate: estimateSanity(roleId) });
+});
+
+app.post("/sanity", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    const saved = recordSanity(data.role, Number(data.current), Number(data.max || 135));
+    return jsonRes(c, 200, { saved, estimate: estimateSanity(data.role) });
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.get("/schedules", (c) => {
+  const roleId = c.req.query("role") || null;
+  return jsonRes(c, 200, { schedules: listSchedules(roleId) });
+});
+
+app.post("/schedules", originJsonGuard, limitBytes(16384, "请求过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    if (data.action === "create") {
+      const created = createSchedule({
+        roleId: data.role || null,
+        name: data.name,
+        cron: data.cron,
+        kind: data.kind || "reminder",
+        message: data.message,
+      });
+      return jsonRes(c, 200, { schedule: created, schedules: listSchedules(data.role || null) });
+    }
+    if (data.action === "toggle") {
+      const updated = toggleSchedule(data.id, data.enabled);
+      return jsonRes(c, 200, { schedule: updated, schedules: listSchedules(data.role || null) });
+    }
+    if (data.action === "delete") {
+      deleteSchedule(data.id);
+      return jsonRes(c, 200, { schedules: listSchedules(data.role || null) });
+    }
+    if (data.action === "validate") {
+      return jsonRes(c, 200, validateCron(data.cron));
+    }
+    throw Error("未知定时操作。");
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.post("/copilot/download", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    return jsonRes(c, 200, await downloadCopilotJson(data.id));
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.post("/recruit/calc", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  const res = calculateRecruitTags(data.tags);
+  return jsonRes(c, 200, { ...res, text: formatRecruitReply(res) });
+});
+
+app.get("/events", (c) =>
+  streamSSE(c, async (stream) => {
+    const unsub = subscribeSchedulerEvents((event, payload) => {
+      stream.writeSSE({ event, data: JSON.stringify(payload) }).catch(() => {});
+    });
+    const ping = setInterval(() => {
+      stream.writeSSE({ event: "ping", data: String(Date.now()) }).catch(() => {});
+    }, 25000);
+    let closed = false;
+    stream.onAbort(() => {
+      closed = true;
+      clearInterval(ping);
+      unsub();
+    });
+    while (!closed) {
+      await stream.sleep(1000);
+    }
+  })
+);
+
+// Shared Chat preparation pipeline (local fast paths + validation before model invocation)
+async function prepareChatTurn(data) {
+  if (typeof data.message !== "string" || !data.message.trim() || data.message.length > 500) {
+    return { error: { status: 400, text: "请输入 1 至 500 个字符。" } };
+  }
+  if (data.game != null && !["arknights", "endfield"].includes(data.game)) {
+    return { error: { status: 400, text: "未知游戏。" } };
+  }
+  data.message = data.message.trim();
+
+  if (data.game !== "endfield") {
+    if (/小黑盒|抽卡|寻访|六星|6星|出货率|抽了|抽到|heybox|xiaoheihe/i.test(data.message)) {
+      const profile = roleById(data.role);
+      const reply = gachaReply(data.message, profile?.game === "arknights" ? profile.id : null);
+      if (reply) return { local: reply };
+    }
+    const query = /^(?:查|搜|搜索|查询)(?:本机|本地)?知识库[：:\s]*(.*)$/u.exec(data.message);
+    const protocolQuestion = data.mode !== "model" && /MAA/i.test(data.message) && /排班协议|空数组|缺少字段/.test(data.message);
+    if (query || protocolQuestion) {
+      const term = (query?.[1] ?? data.message).trim();
+      if (!term) return { local: { source: "本机知识库", text: "博士，想查什么？", action: "search_kb" } };
+      let results;
       try {
-        const saved = await saveModelSettings(data);
-        return send(200,"application/json",JSON.stringify(saved));
-      } catch(e) {
-        return fail(400,/^(请填写|更换服务商|模型地址|模型密钥)/.test(e.message)?e.message:"保存失败，请检查密钥和本机配置。");
+        results = await searchKnowledge(term, { limit: 4 });
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return { local: { source: "本机知识库", text: "本机没有找到知识库 docs 目录，请检查知识库位置。" } };
       }
+      const text = results.length
+        ? "博士，找到了「" + results[0].title + "」的「" + results[0].section + "」。展开下方来源可以看原文。"
+        : "博士，知识库里没找到匹配段落。";
+      return { local: { source: "本机知识库", text, tools: ["search_knowledge"], sources: results } };
     }
-    if(typeof data.message !== "string" || !data.message.trim() || data.message.length>500) return fail(400,"请输入 1 至 500 个字符。");
-    if(data.game!=null&&!["arknights","endfield"].includes(data.game))return fail(400,"未知游戏。");
-    data.message=data.message.trim();
-    if(data.game!=="endfield"){
-      if(/小黑盒|抽卡|寻访|六星|6星|出货率|抽了|抽到|heybox|xiaoheihe/i.test(data.message)){
-        const profile=roleById(data.role);
-        const reply=gachaReply(data.message,profile?.game==="arknights"?profile.id:null);
-        if(reply)return send(200,"application/json",JSON.stringify(reply));
-      }
-      const query=/^(?:查|搜|搜索|查询)(?:本机|本地)?知识库[：:\s]*(.*)$/u.exec(data.message.trim());
-      const protocolQuestion=data.mode!=="model"&&/MAA/i.test(data.message)&&/排班协议|空数组|缺少字段/.test(data.message);
-      if(query||protocolQuestion){
-        const term=(query?.[1]??data.message).trim();
-        if(!term)return send(200,"application/json",JSON.stringify({source:"本机知识库",text:"博士，想查什么？",action:"search_kb"}));
-        let results;
-        try{results=await searchKnowledge(term,{limit:4});}
-        catch(error){
-          if(error.code!=="ENOENT")throw error;
-          return send(200,"application/json",JSON.stringify({source:"本机知识库",text:"本机没有找到知识库 docs 目录，请检查知识库位置。"}));
+  }
+
+  if (data.game !== "endfield") {
+    const question = data.message.replace(/[？?！!。\s]+$/u, "");
+    const subject = question
+      .replace(/^(?:请问|想问一下)\s*/u, "")
+      .replace(/^(?:谁是|哪个干员是)/u, "")
+      .replace(/(?:指的是谁|是谁|是哪个干员|是哪个角色|是哪些干员|指谁)(?:呀|呢|啊)?$/u, "")
+      .trim();
+    const names = operatorAliases.get(subject.toLowerCase());
+    if (names) {
+      const cards = operators.filter((op) => names.includes(op.name)).map(({ id, name }) => ({ id, name }));
+      return { local: { source: "外号图鉴", text: `博士，「${subject}」指的是${names.join("、")}。`, operators: cards } };
+    }
+    if (/干员|技能|基建|精[一二12]|练度|专精|天赋|模组|职业|怎么练|值得练|怎么用|强度|阵容/u.test(question)) {
+      data.message = data.message.replace(aliasPattern, (alias, offset, input) => {
+        if (/^\d+$/.test(alias) && (/[\d.-]/.test(input[offset - 1] || "") || /[\d.次个级点%-]/.test(input[offset + alias.length] || ""))) {
+          return alias;
         }
-        const text=results.length?"博士，找到了「"+results[0].title+"」的「"+results[0].section+"」。展开下方来源可以看原文。":"博士，知识库里没找到匹配段落。";
-        return send(200,"application/json",JSON.stringify({source:"本机知识库",text,tools:["search_knowledge"],sources:results}));
+        return operatorAliases.get(alias.toLowerCase()).join("、");
+      });
+    }
+  }
+
+  if (
+    data.game !== "endfield" &&
+    /基建技能/.test(data.message) &&
+    !operators.some((op) => data.message.includes(op.name)) &&
+    /^(?:请|帮我|我想|想|查询|查看|看看|查|看|一下|干员|的|基建技能|[？?！!。\s])+$/.test(data.message)
+  ) {
+    return { local: { source: "基建图鉴", text: "博士，想看谁的基建技能？可以按设施和技能效果筛选。", action: "choose_skill" } };
+  }
+
+  const game = data.game === "endfield" ? "endfield" : "arknights";
+  const role = roleById(data.role);
+  const roleId = role?.game === game ? role.id : null;
+  if (data.role && !roleId) {
+    return { error: { status: 409, text: "当前角色已删除或游戏不匹配，请重新选择角色。", source: "角色档案" } };
+  }
+
+  const prior = data.inventoryContext?.role === roleId ? data.inventoryContext : {};
+  const recent = Array.isArray(prior.recent) ? prior.recent.map(inventorySubject).filter(Boolean).slice(-12) : [];
+
+  function answerInventory(query) {
+    const { subjects, full } = query;
+    const inventoryContext = {
+      role: roleId,
+      recent: [...recent.filter((s) => !subjects.includes(s)), ...new Set(subjects)].slice(-12),
+      last: subjects,
+      full,
+    };
+    let scan = roleId ? snapshot(roleId, "Depot") : null;
+    let observed = scan?.observed ?? 0;
+    const candidates = [...new Set([prior.pendingJob, prior.scanJob, data.chatJob].filter((id) => typeof id === "string"))];
+    for (const id of candidates) {
+      const previous = chatRunner.scans(id).find((s) => s.kind === "Depot" && s.role === roleId);
+      if (previous && (!roleId || previous.client === role.server) && previous.at >= observed) {
+        scan = previous;
+        observed = previous.at;
+        inventoryContext.scanJob = id;
       }
     }
-    if (data.game !== "endfield") {
-      const question = data.message.trim().replace(/[？?！!。\s]+$/u, "");
-      const subject = question.replace(/^(?:请问|想问一下)\s*/u,"").replace(/^(?:谁是|哪个干员是)/u,"")
-        .replace(/(?:指的是谁|是谁|是哪个干员|是哪个角色|是哪些干员|指谁)(?:呀|呢|啊)?$/u,"").trim();
-      const names = operatorAliases.get(subject.toLowerCase());
-      if (names) {
-        const cards = operators.filter(op => names.includes(op.name)).map(({id,name}) => ({id,name}));
-        return send(200,"application/json",JSON.stringify({source:"外号图鉴",
-          text:`博士，「${subject}」指的是${names.join("、")}。`,operators:cards}));
-      }
-      if (/干员|技能|基建|精[一二12]|练度|专精|天赋|模组|职业|怎么练|值得练|怎么用|强度|阵容/u.test(question)) {
-        data.message = data.message.replace(aliasPattern,(alias,offset,input) => {
-          if (/^\d+$/.test(alias) && (/[\d.-]/.test(input[offset-1] || "") || /[\d.次个级点%-]/.test(input[offset+alias.length] || ""))) return alias;
-          return operatorAliases.get(alias.toLowerCase()).join("、");
-        });
+    for (const id of candidates) {
+      const job = chatRunner.joinInventory(id, roleId, query);
+      if (job) {
+        return {
+          source: "本机仓库查询",
+          text: "博士，正在清点仓库，这次扫描会一起回答。",
+          job,
+          inventoryContext: { ...inventoryContext, pendingJob: id },
+        };
       }
     }
-    if(data.game!=="endfield" && /基建技能/.test(data.message) && !operators.some(op=>data.message.includes(op.name)) && /^(?:请|帮我|我想|想|查询|查看|看看|查|看|一下|干员|的|基建技能|[？?！!。\s])+$/.test(data.message))
-      return send(200,"application/json",JSON.stringify({source:"基建图鉴",text:"博士，想看谁的基建技能？可以按设施和技能效果筛选。",action:"choose_skill"}));
-    const game=data.game==="endfield"?"endfield":"arknights";
-    const role=roleById(data.role);const roleId=role?.game===game?role.id:null;
-    if(data.role&&!roleId)return fail(409,"当前角色已删除或游戏不匹配，请重新选择角色。","角色档案");
-    const prior=data.inventoryContext?.role===roleId ? data.inventoryContext : {};
-    const recent=Array.isArray(prior.recent)?prior.recent.map(inventorySubject).filter(Boolean).slice(-12):[];
-    function answerInventory(query){
-      const {subjects,full}=query;
-      const inventoryContext={role:roleId,recent:[...recent.filter(s=>!subjects.includes(s)),...new Set(subjects)].slice(-12),last:subjects,full};
-      let scan=roleId?snapshot(roleId,"Depot"):null;
-      let observed=scan?.observed??0;
-      const candidates=[...new Set([prior.pendingJob,prior.scanJob,data.chatJob].filter(id=>typeof id==="string"))];
-      for(const id of candidates){
-        const previous=chatRunner.scans(id).find(s=>s.kind==="Depot"&&s.role===roleId);
-        if(previous && (!roleId||previous.client===role.server) && previous.at>=observed){scan=previous;observed=previous.at;inventoryContext.scanJob=id;}
+    if (scan && !query.fresh) return { source: "仓库快照", ...readInventory(query, scan), inventoryContext };
+    const step = subjects.length ? { action: "InspectMaterial", value: subjects[0] } : { action: "Depot" };
+    const job = chatRunner.start(chatRunner.propose({ steps: [step] }, roleId, query).id);
+    inventoryContext.pendingJob = job.id;
+    return {
+      source: "本机仓库查询",
+      text: subjects.length ? "博士，我去仓库查一下" + subjects.join("、") + "。" : "博士，我去清点一下仓库。",
+      job,
+      inventoryContext,
+    };
+  }
+
+  if (game === "arknights") {
+    const query = parseInventoryRequest(data.message, prior);
+    if (query) return { local: answerInventory(query) };
+  }
+
+  const rosterQuery = data.message.replace(/[\s，,。！？!?]/g, "");
+  const sanity = rosterQuery.replace(
+    /^(?:请|帮我|麻烦|查询|查查|查一下|查|看看|看下|查看|我|现在|当前|还有|剩余|多少|的|下|一下|点|剩多少|剩下|还剩|有多少|游戏里|呀|啊|呢|吗)*/,
+    ""
+  );
+  if (data.mode !== "model" && game === "arknights" && /^理智(?:还有|还剩|剩下|是多少|多少|剩多少|了|点|呢|啊|呀|吗)*$/.test(sanity)) {
+    const existing = data.chatJob && chatRunner.inspect(data.chatJob);
+    const job =
+      existing?.status === "running" && existing.role === roleId && existing.summary === "查询当前理智"
+        ? existing
+        : chatRunner.start(chatRunner.propose({ steps: [{ action: "ReadSanity" }] }, roleId).id);
+    return { local: { source: "本机理智查询", text: "博士，我去看看游戏里现在有多少理智。", job } };
+  }
+
+  const countQuery = /^(?:请帮我|帮我|请)?(?:查询|查一下|查查|查|看看|看下|看一下|统计一下|统计|数一下|数数)?(?:一下)?(?:我|账号|帐号|当前|现在|目前|总共|一共|已拥有|拥有|已招募|的)*(?:有?多少(?:个|名|位)?干员|干员(?:的)?(?:总数|数量|人数)(?:是多少|多少)?|干员有多少)(?:了|啊|呀|呢|吗)?$/.test(
+    rosterQuery
+  );
+  const listQuery = /^(?:请|帮我|请帮我)?(?:看看|查查|识别一下|扫描一下)(?:我(?:现在)?有哪些干员|我的干员(?:列表)?)$/.test(rosterQuery);
+  if (data.mode !== "model" && game === "arknights" && (countQuery || listQuery)) {
+    const action = countQuery ? "CountOperators" : "OperBox";
+    const summary = countQuery ? "统计当前干员数量" : "识别干员";
+    const existing = data.chatJob && chatRunner.inspect(data.chatJob);
+    const job =
+      existing?.status === "running" && existing.role === roleId && existing.summary === summary
+        ? existing
+        : chatRunner.start(chatRunner.propose({ steps: [{ action }] }, roleId).id);
+    return {
+      local: {
+        source: "本机干员识别",
+        text: countQuery ? "博士，我去数数你现在有多少名干员。" : "正在读取当前游戏账号的干员列表。",
+        job,
+      },
+    };
+  }
+
+  // New local fast paths (Penguin Stats, PRTS Copilot, Recruit Tags) in local mode
+  if (data.mode !== "model" && game === "arknights") {
+    const recruitMatch = /^(?:公招|公开招募|算公招)[：:\s]*(.+)$/.exec(data.message);
+    if (recruitMatch) {
+      const res = calculateRecruitTags(recruitMatch[1]);
+      return { local: { source: "ArknightsGameData 公招计算器", text: formatRecruitReply(res), tools: ["calculate_recruit_tags"] } };
+    }
+    const farmMatch =
+      /^(?:去?哪(?:儿|里)?刷|刷什么(?:关|图)|推荐刷)[：:\s]*(.+)$/.exec(data.message) ||
+      /^(.+?)(?:去?哪(?:关|儿)?刷|哪关掉率(?:最)?高|掉率最高|在哪刷)/.exec(data.message);
+    if (farmMatch) {
+      try {
+        const res = await findFarmingStages(farmMatch[1].replace(/[？?！!。]+$/, ""));
+        return { local: { source: "企鹅物流统计 v2", text: formatFarmingReply(res), tools: ["find_farming_stages"] } };
+      } catch (e) {
+        return { local: { source: "企鹅物流统计 v2", text: "企鹅物流查询失败：" + e.message } };
       }
-      for(const id of candidates){
-        const job=chatRunner.joinInventory(id,roleId,query);
-        if(job)return {source:"本机仓库查询",text:"博士，正在清点仓库，这次扫描会一起回答。",job,inventoryContext:{...inventoryContext,pendingJob:id}};
+    }
+    const copilotMatch =
+      /^(?:搜|找|查)?(?:抄?作业|copilot)[：:\s]*(.+)$/i.exec(data.message) ||
+      /^([A-Za-z0-9-]+)\s*(?:的)?(?:MAA)?(?:抄?作业|攻略)$/i.exec(data.message);
+    if (copilotMatch) {
+      try {
+        const res = await searchCopilots({ stage: copilotMatch[1].trim(), roleId });
+        return { local: { source: "PRTS Copilot", text: formatCopilotReply(res), tools: ["search_maa_copilot"] } };
+      } catch (e) {
+        return { local: { source: "PRTS Copilot", text: "PRTS Copilot 检索失败：" + e.message } };
       }
-      if(scan&&!query.fresh)return {source:"仓库快照",...readInventory(query,scan),inventoryContext};
-      const step=subjects.length?{action:"InspectMaterial",value:subjects[0]}:{action:"Depot"};
-      const job=chatRunner.start(chatRunner.propose({steps:[step]},roleId,query).id);
-      inventoryContext.pendingJob=job.id;
-      return {source:"本机仓库查询",text:subjects.length?"博士，我去仓库查一下"+subjects.join("、")+"。":"博士，我去清点一下仓库。",job,inventoryContext};
     }
-    if(game==="arknights"){
-      const query=parseInventoryRequest(data.message,prior);
-      if(query)return send(200,"application/json",JSON.stringify(answerInventory(query)));
+  }
+
+  if (roleId && (game === "endfield" || data.mode !== "model")) {
+    const answer = localFacts(roleId, data.message);
+    if (answer) return { local: { source: "本机角色档案", text: answer } };
+  }
+
+  if (game === "endfield" && data.mode !== "model") {
+    return { local: await endfieldChat(data.message, [], null) };
+  }
+
+  if (game === "arknights") {
+    if (asksGameStatus(data.message)) {
+      const result = await inspectGame();
+      return {
+        local: {
+          source: "本机运行状态",
+          text: result.text,
+          tools: ["inspect_game_status"],
+          toolResults: [{ tool: "inspect_game_status", result }],
+        },
+      };
     }
-    const rosterQuery=data.message.replace(/[\s，,。！？!?]/g,"");
-    // Consume polite prefixes once. Repeated or overlapping words like
-    // “我的” and “查一下” must not cause backtracking over the whole message.
-    const sanity=rosterQuery.replace(/^(?:请|帮我|麻烦|查询|查查|查一下|查|看看|看下|查看|我|现在|当前|还有|剩余|多少|的|下|一下|点|剩多少|剩下|还剩|有多少|游戏里|呀|啊|呢|吗)*/,"");
-    if(data.mode!=="model" && game==="arknights" && /^理智(?:还有|还剩|剩下|是多少|多少|剩多少|了|点|呢|啊|呀|吗)*$/.test(sanity)){
-      const existing=data.chatJob && chatRunner.inspect(data.chatJob);
-      const job=existing?.status==="running" && existing.role===roleId && existing.summary==="查询当前理智"?existing:
-        chatRunner.start(chatRunner.propose({steps:[{action:"ReadSanity"}]},roleId).id);
-      return send(200,"application/json",JSON.stringify({source:"本机理智查询",text:"博士，我去看看游戏里现在有多少理智。",job}));
-    }
-    const countQuery=/^(?:请帮我|帮我|请)?(?:查询|查一下|查查|查|看看|看下|看一下|统计一下|统计|数一下|数数)?(?:一下)?(?:我|账号|帐号|当前|现在|目前|总共|一共|已拥有|拥有|已招募|的)*(?:有?多少(?:个|名|位)?干员|干员(?:的)?(?:总数|数量|人数)(?:是多少|多少)?|干员有多少)(?:了|啊|呀|呢|吗)?$/.test(rosterQuery);
-    const listQuery=/^(?:请|帮我|请帮我)?(?:看看|查查|识别一下|扫描一下)(?:我(?:现在)?有哪些干员|我的干员(?:列表)?)$/.test(rosterQuery);
-    if(data.mode!=="model" && game==="arknights" && (countQuery||listQuery)){
-      const action=countQuery?"CountOperators":"OperBox";
-      const summary=countQuery?"统计当前干员数量":"识别干员";
-      const existing=data.chatJob && chatRunner.inspect(data.chatJob);
-      const job=existing?.status==="running" && existing.role===roleId && existing.summary===summary ? existing :
-        chatRunner.start(chatRunner.propose({steps:[{action}]},roleId).id);
-      return send(200,"application/json",JSON.stringify({source:"本机干员识别",text:countQuery?"博士，我去数数你现在有多少名干员。":"正在读取当前游戏账号的干员列表。",job}));
-    }
-    if(roleId && (game==="endfield" || data.mode!=="model")){const answer=localFacts(roleId,data.message);if(answer)return send(200,"application/json",JSON.stringify({source:"本机角色档案",text:answer}));}
-    async function askModel(){
-      const disconnect=new AbortController();
-      const signal=AbortSignal.any([disconnect.signal,AbortSignal.timeout(120_000)]);
-      const cancel=()=>disconnect.abort();
-      res.once("close",cancel);
-      try{
-        const saved=await readModelSettings();
-        if(!saved){fail(400,"请先保存模型和 API Key。","模型设置");return;}
-        if(res.destroyed)return;
-        signal.throwIfAborted();
-        const history=modelHistory(data.history);
-        const model={id:saved.model,apiKey:saved.apiKey,...(saved.baseURL?{url:saved.baseURL}:{}),api:"chat"};
-        if(game==="endfield")return await endfieldChat(data.message,history,model,signal);
-        if(recent.length)history.push({role:"assistant",content:"最近查询的仓库材料："+recent.join("、")});
-        return await chatWithModel({model,messages:[...history,{role:"user",content:data.message}],roleId,abortSignal:signal});
-      }catch(error){
-        if(!res.destroyed)fail(signal.aborted?504:502,modelErrorText(signal.reason??error),"模型调用失败");
-      }finally{res.off("close",cancel);}
-    }
-    if(game==="endfield"){
-      const reply=data.mode==="model"?await askModel():await endfieldChat(data.message,[],null);
-      if(reply)send(200,"application/json",JSON.stringify(reply));
-      return;
-    }
-    if(asksGameStatus(data.message)){
-      const result=await inspectGame();
-      return send(200,"application/json",JSON.stringify({source:"本机运行状态",text:result.text,tools:["inspect_game_status"],toolResults:[{tool:"inspect_game_status",result}]}));
-    }
-    if (/^(?:请|帮我|请帮我)?(?:MAA\s*)?开始唤醒[！!。]?$/i.test(data.message.trim())) {
-      const {client,connection}=data.wake ?? {};
-      if (!["Official","Bilibili","txwy","YoStarEN","YoStarJP","YoStarKR"].includes(client) || !["PC","MuMuEmulator12"].includes(connection)) return send(200,"application/json",JSON.stringify({text:"请先选择客户端类型，再选择连接配置。",source:"唤醒设置",action:"choose_wake"}));
-      const bridge=maaBridge.state();
-      if(nativeBusy||(bridge.online&&bridge.jobs.some(job=>["等待领取","已下发","已请求停止"].includes(job.status)&&job.type!=="HeartBeat")))
-        return fail(409,"MAA 还有任务未结束，请稍后再唤醒。","MAA · StartUp");
-      return send(200,"application/json",JSON.stringify({text:await chatRunner.wake(client,connection),source:"MAA · StartUp"}));
-    }
-    const cmd=data.message.trim().replace(/[！!。]+$/,"").trim();
-    if(/^(开始|开始吧|开始执行|开始执行吧|执行|执行吧|确认执行|确认|可以|取消|停止|进度|现在怎么样了)$/.test(cmd) && (data.chatJob || /^(开始|开始吧|开始执行|执行|确认执行)$/.test(cmd))){
-      const current=data.chatJob&&chatRunner.inspect(data.chatJob);
-      if(!current)return send(200,"application/json",JSON.stringify({source:"MAA 任务",job:null,text:"当前没有可继续的任务。请再说一次要做什么，例如「把仓库导出成表格」。"}));
-      if(current.status==="ready"&&current.role!==roleId)
-        return fail(409,"角色已变更，请为当前角色重新准备任务。","MAA 任务");
-      if(!["取消","停止","进度","现在怎么样了"].includes(cmd) && current.status!=="ready")return send(200,"application/json",JSON.stringify({source:"MAA 任务",text:"当前没有等待确认的新任务。"}));
-      const job=["取消","停止"].includes(cmd)?await chatRunner.stop(data.chatJob):["进度","现在怎么样了"].includes(cmd)?chatRunner.inspect(data.chatJob):chatRunner.start(data.chatJob);
-      return send(200,"application/json",JSON.stringify({source:"MAA 任务",text:job?.text||"任务已过期。",job}));
-    }
-    if(["MAA 工作台","MAA工作台"].includes(data.message.trim()))return send(200,"application/json",JSON.stringify({source:"MAA 工作台",text:"已打开工作台。",action:"maa_workbench"}));
-    const known=data.mode!=="model" && localPlan(data.message.replace(/^MAA\s*/i,""));
-    if(known)return send(200,"application/json",JSON.stringify(proposal(known,roleId)));
-    if (data.mode === "model") {
-      const reply=await askModel();
-      if(!reply||res.destroyed)return;
-      if(reply.queries){
-        const {plan,inventory}=prepareReadQueries(reply.queries);
-        if(!plan&&inventory)return send(200,"application/json",JSON.stringify(answerInventory(inventory)));
-        if(!plan)return fail(400,"没有可执行的查询。");
-        const existing=data.chatJob&&chatRunner.inspect(data.chatJob);
-        const job=existing?.status==="running"&&existing.role===roleId&&existing.summary===plan.summary?
-          (inventory?chatRunner.joinInventory(existing.id,roleId,inventory):existing):chatRunner.start(chatRunner.propose(plan,roleId,inventory).id);
-        if(!job)return fail(409,"已有任务在执行，请稍后再查。");
-        return send(200,"application/json",JSON.stringify({...reply,source:"本机游戏查询",text:"博士，正在"+plan.summary+"。",job}));
+    if (/^(?:请|帮我|请帮我)?(?:MAA\s*)?开始唤醒[！!。]?$/i.test(data.message)) {
+      const { client, connection } = data.wake ?? {};
+      if (!["Official", "Bilibili", "txwy", "YoStarEN", "YoStarJP", "YoStarKR"].includes(client) || !["PC", "MuMuEmulator12"].includes(connection)) {
+        return { local: { text: "请先选择客户端类型，再选择连接配置。", source: "唤醒设置", action: "choose_wake" } };
       }
-      return send(200,"application/json",JSON.stringify(reply.plan?{...reply,...proposal(reply.plan,roleId)}:reply));
+      const bridge = maaBridge.state();
+      if (nativeBusy || (bridge.online && bridge.jobs.some((job) => ["等待领取", "已下发", "已请求停止"].includes(job.status) && job.type !== "HeartBeat"))) {
+        return { error: { status: 409, text: "MAA 还有任务未结束，请稍后再唤醒。", source: "MAA · StartUp" } };
+      }
+      return { local: { text: await chatRunner.wake(client, connection), source: "MAA · StartUp" } };
     }
+    const cmd = data.message.replace(/[！!。]+$/, "").trim();
+    if (/^(开始|开始吧|开始执行|开始执行吧|执行|执行吧|确认执行|确认|可以|取消|停止|进度|现在怎么样了)$/.test(cmd) && (data.chatJob || /^(开始|开始吧|开始执行|执行|确认执行)$/.test(cmd))) {
+      const current = data.chatJob && chatRunner.inspect(data.chatJob);
+      if (!current) {
+        return { local: { source: "MAA 任务", job: null, text: "当前没有可继续的任务。请再说一次要做什么，例如「把仓库导出成表格」。" } };
+      }
+      if (current.status === "ready" && current.role !== roleId) {
+        return { error: { status: 409, text: "角色已变更，请为当前角色重新准备任务。", source: "MAA 任务" } };
+      }
+      if (!["取消", "停止", "进度", "现在怎么样了"].includes(cmd) && current.status !== "ready") {
+        return { local: { source: "MAA 任务", text: "当前没有等待确认的新任务。" } };
+      }
+      const job = ["取消", "停止"].includes(cmd)
+        ? await chatRunner.stop(data.chatJob)
+        : ["进度", "现在怎么样了"].includes(cmd)
+          ? chatRunner.inspect(data.chatJob)
+          : chatRunner.start(data.chatJob);
+      return { local: { source: "MAA 任务", text: job?.text || "任务已过期。", job } };
+    }
+    if (["MAA 工作台", "MAA工作台"].includes(data.message)) {
+      return { local: { source: "MAA 工作台", text: "已打开工作台。", action: "maa_workbench" } };
+    }
+    const known = data.mode !== "model" && localPlan(data.message.replace(/^MAA\s*/i, ""));
+    if (known) return { local: proposal(known, roleId) };
+  }
+
+  return { modelTurn: { game, roleId, recent, answerInventory } };
+}
+
+function finalizeModelReply(reply, data, roleId, answerInventory) {
+  if (reply.queries) {
+    const { plan, inventory } = prepareReadQueries(reply.queries);
+    if (!plan && inventory) return answerInventory(inventory);
+    if (!plan) return { errorStatus: 400, errorText: "没有可执行的查询。" };
+    const existing = data.chatJob && chatRunner.inspect(data.chatJob);
+    const job =
+      existing?.status === "running" && existing.role === roleId && existing.summary === plan.summary
+        ? inventory
+          ? chatRunner.joinInventory(existing.id, roleId, inventory)
+          : existing
+        : chatRunner.start(chatRunner.propose(plan, roleId, inventory).id);
+    if (!job) return { errorStatus: 409, errorText: "已有任务在执行，请稍后再查。" };
+    return { ...reply, source: "本机游戏查询", text: "博士，正在" + plan.summary + "。", job };
+  }
+  return reply.plan ? { ...reply, ...proposal(reply.plan, roleId) } : reply;
+}
+
+app.post("/chat", originJsonGuard, limitBytes(160 * 1024, "请求过长，请缩短内容或新建会话。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+
+  try {
+    const prep = await prepareChatTurn(data);
+    if (prep.error) return fail(c, prep.error.status, prep.error.text, prep.error.source);
+    if (prep.local) return jsonRes(c, 200, prep.local);
+
+    const { game, roleId, recent, answerInventory } = prep.modelTurn;
+    if (data.mode !== "model") {
+      const run = await assistant.createRun();
+      const result = await run.start({ inputData: { message: data.message } });
+      if (result.status !== "success") throw Error("tool failed");
+      return jsonRes(c, 200, result.result);
+    }
+
+    const disconnect = new AbortController();
+    const signal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(120_000)]);
+    const rawReq = c.env?.incoming;
+    const cancel = () => disconnect.abort();
+    rawReq?.once?.("close", cancel);
+    try {
+      const saved = await readModelSettings();
+      if (!saved) return fail(c, 400, "请先保存模型和 API Key。", "模型设置");
+      signal.throwIfAborted();
+      const history = modelHistory(data.history);
+      const model = { id: saved.model, apiKey: saved.apiKey, ...(saved.baseURL ? { url: saved.baseURL } : {}), api: "chat" };
+      if (game === "endfield") {
+        return jsonRes(c, 200, await endfieldChat(data.message, history, model, signal));
+      }
+      if (recent.length) history.push({ role: "assistant", content: "最近查询的仓库材料：" + recent.join("、") });
+      const reply = await chatWithModel({
+        model,
+        messages: [...history, { role: "user", content: data.message }],
+        roleId,
+        threadId: data.threadId || null,
+        markdown: Boolean(data.markdown),
+        abortSignal: signal,
+      });
+      const finalPayload = finalizeModelReply(reply, data, roleId, answerInventory);
+      if (finalPayload.errorStatus) return fail(c, finalPayload.errorStatus, finalPayload.errorText);
+      return jsonRes(c, 200, finalPayload);
+    } catch (err) {
+      return fail(c, signal.aborted ? 504 : 502, modelErrorText(signal.reason ?? err), "模型调用失败");
+    } finally {
+      rawReq?.off?.("close", cancel);
+    }
+  } catch (err) {
+    return jsonRes(c, 500, { text: err?.message || "工具执行失败。请确认本机入口配置正确。", source: "执行失败" });
+  }
+});
+
+app.post("/chat/stream", originJsonGuard, limitBytes(160 * 1024, "请求过长，请缩短内容或新建会话。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+
+  const prep = await prepareChatTurn(data);
+  if (prep.error) return fail(c, prep.error.status, prep.error.text, prep.error.source);
+  if (prep.local) return jsonRes(c, 200, prep.local);
+
+  const { game, roleId, recent, answerInventory } = prep.modelTurn;
+  if (data.mode !== "model") {
     const run = await assistant.createRun();
-    const result = await run.start({inputData:{message:data.message}});
-    if(result.status!=="success") throw Error("tool failed");
-    send(200,"application/json",JSON.stringify(result.result));
-  } catch(error) { send(500,"application/json",JSON.stringify({text:error?.message||"工具执行失败。请确认本机入口配置正确。",source:"执行失败"})); }
+    const result = await run.start({ inputData: { message: data.message } });
+    if (result.status !== "success") return fail(c, 500, "工具执行失败。");
+    return jsonRes(c, 200, result.result);
+  }
+
+  const saved = await readModelSettings();
+  if (!saved) return fail(c, 400, "请先保存模型和 API Key。", "模型设置");
+
+  return streamSSE(c, async (stream) => {
+    const disconnect = new AbortController();
+    const signal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(120_000)]);
+    stream.onAbort(() => disconnect.abort());
+    try {
+      const history = modelHistory(data.history);
+      const model = { id: saved.model, apiKey: saved.apiKey, ...(saved.baseURL ? { url: saved.baseURL } : {}), api: "chat" };
+      if (game === "endfield") {
+        const endfieldReply = await endfieldChat(data.message, history, model, signal);
+        await stream.writeSSE({ event: "done", data: JSON.stringify(endfieldReply) });
+        return;
+      }
+      if (recent.length) history.push({ role: "assistant", content: "最近查询的仓库材料：" + recent.join("、") });
+      const reply = await streamWithModel({
+        model,
+        messages: [...history, { role: "user", content: data.message }],
+        roleId,
+        threadId: data.threadId || "main",
+        markdown: true,
+        abortSignal: signal,
+        onEvent: (evt) => {
+          stream.writeSSE({ event: evt.type, data: JSON.stringify(evt) }).catch(() => {});
+        },
+      });
+      const finalPayload = finalizeModelReply(reply, data, roleId, answerInventory);
+      if (finalPayload.errorStatus) {
+        await stream.writeSSE({ event: "error", data: JSON.stringify({ text: finalPayload.errorText, source: "请求失败" }) });
+        return;
+      }
+      await stream.writeSSE({ event: "done", data: JSON.stringify(finalPayload) });
+    } catch (err) {
+      if (!signal.aborted) {
+        await stream
+          .writeSSE({ event: "error", data: JSON.stringify({ text: modelErrorText(err), source: "模型调用失败" }) })
+          .catch(() => {});
+      }
+    }
+  });
 });
-server.listen(port,"127.0.0.1",()=>{
-  port=server.address().port;
-  origin="http://127.0.0.1:"+port;
-  chatRunner=createChatRunner(maaBridge,port);
-  console.log(origin);
-});
+
+app.notFound((c) => textRes(c, 404, "Not found"));
+
+const server = serve(
+  {
+    fetch: app.fetch,
+    port,
+    hostname: "127.0.0.1",
+  },
+  (info) => {
+    port = info.port;
+    origin = "http://127.0.0.1:" + port;
+    chatRunner = createChatRunner(maaBridge, port);
+    startScheduler();
+    console.log(origin);
+  }
+);
+
+async function shutdown() {
+  stopScheduler();
+  closePlayerStore();
+  await Promise.allSettled([closeMemoryStores(), disconnectMcpHub()]);
+  server?.close?.();
+}
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
