@@ -25,6 +25,20 @@ import { penguinFarmingTool } from "./penguin-stats.mjs";
 import { copilotSearchTool } from "./copilot-search.mjs";
 import { recruitCalcTool } from "./recruit-calc.mjs";
 import { sanityStatusTool, scheduleReminderTool } from "./scheduler.mjs";
+import {
+  formatLongTermMemoryBlock,
+  forgetMemoryTool,
+  recallMemories,
+  recallMemoryTool,
+  rememberFactTool,
+} from "./long-term-memory.mjs";
+import {
+  captureScreenTool,
+  inspectMaaConfigTool,
+  planDailyRoutineTool,
+  prepareCopilotTool,
+  stopMaaTaskTool,
+} from "./maa-engine.mjs";
 
 const SKILLS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "skills");
 function configuredSkillPaths() {
@@ -127,6 +141,8 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
   const markdown=Boolean(extra?.markdown);
   const useMemory=Boolean(extra?.useMemory);
   const extraTools=extra?.extraTools||{};
+  const longTermContext=extra?.longTermContext||"";
+  const stopMaaTask=extra?.stopMaaTask;
   const skillPaths=configuredSkillPaths();
   return new Agent({
     id: "closure-desktop-model",
@@ -141,6 +157,9 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       markdown
         ? "可使用清晰简洁的 GFM Markdown（标题、无序列表、代码段与表格）组织回复，勿输出冗余寒暄。"
         : "输出纯文本，不使用 ** 粗体 Markdown 标记。",
+      "你具备跨会话长期记忆（Letta/MemGPT 模式）：遇到博士表达的持久偏好（如不吃药、不碎石、阵容喜好）、干员练度变化或计划时主动调用 remember_fact 记录；回顾早先刷图或历史安排时调用 recall_long_term_memory；过时信息调用 forget_memory。",
+      "需要查看当前游戏画面内容、按钮或弹窗时，调用 capture_and_read_screen 抓屏并用 OCR 识别文字（不会点击游戏，同时会刷新监控小窗）。需要检查本机 MAA 客户端与连接配置时调用 inspect_maa_config。",
+      "需要为博士编排日常长草链条时优先使用 plan_maa_daily_routine；需要根据编号下载、核对干员库并一键生成自动抄作业计划时使用 prepare_maa_copilot_run。",
       "查询刷取材料的推荐关卡、掉率或单件期望理智时，优先调用 find_farming_stages（企鹅物流实时数据）；涉及自身库存或欠缺量时配合 query_depot。",
       "查询关卡自动战斗作业或 MAA 神秘代码时，调用 search_maa_copilot（PRTS Copilot），并优先推荐博士已持有全员干员的方案。",
       "收到公开招募词条（高资/资深/控场/快活等）计算需求时，调用 calculate_recruit_tags，不凭记忆遗漏或瞎猜。",
@@ -159,14 +178,20 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       "只有用户在当前消息中明确要求立即打开或启动 MAA 时，才调用 open_maa。解释、询问或否定指令不得调用。",
       "解释怎么打开、询问能否打开、否定或暂缓指令时，绝不能调用 open_arknights。",
       "结合已提供的对话历史理解追问。工具返回值是事实依据；回答中说明实际调用结果。",
+      ...(longTermContext ? [longTermContext] : []),
     ].join("\n"),
     tools: {
       ...extraTools,
       ...liveTools,
       ...(roleId ? { query_saved_profile: createTool({ id: "query_saved_profile", description: "从已选角色的本地记录查已保存的养成目标、历史快照或估算抽数。实时库存和干员请使用游戏查询工具。", inputSchema: z.object({ question: z.string() }), execute: async ({ question }) => ({ text: localFacts(roleId, question) || "没有对应的已保存记录。" }) }) } : {}),
       inspect_game_status: gameStatusTool,
+      inspect_maa_config: inspectMaaConfigTool,
       describe_maa_task: describeTaskTool,
       prepare_maa_tasks: planTool,
+      prepare_maa_copilot_run: prepareCopilotTool(roleId),
+      plan_maa_daily_routine: planDailyRoutineTool(roleId),
+      capture_and_read_screen: captureScreenTool,
+      ...(stopMaaTask ? { stop_active_maa_task: stopMaaTaskTool(stopMaaTask) } : {}),
       search_maa_source: maaSourceTool,
       lookup_base_skills: lookupTool,
       search_knowledge: knowledge,
@@ -176,6 +201,9 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       calculate_recruit_tags: recruitCalcTool,
       query_sanity_estimate: sanityStatusTool(roleId),
       manage_schedules: scheduleReminderTool(roleId),
+      remember_fact: rememberFactTool(roleId),
+      recall_long_term_memory: recallMemoryTool(roleId),
+      forget_memory: forgetMemoryTool(roleId),
       ...(allowLaunch ? { open_arknights: launcher } : {}),
       ...(allowMumuGameLaunch ? { open_mumu_arknights: mumuGameLauncher } : {}),
       ...(allowMumuLaunch ? { open_mumu: mumuLauncher } : {}),
@@ -185,7 +213,10 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
 }
 
 function summarizeAgentOutput({ toolCalls, toolResults, rawText, modelId, fallbackModelId, markdown }) {
-  const plan = toolResults.find((item) => item.tool === "prepare_maa_tasks" && Array.isArray(item.result?.steps))?.result;
+  const plan = toolResults.find((item) =>
+    ["prepare_maa_tasks", "prepare_maa_copilot_run", "plan_maa_daily_routine"].includes(item.tool) &&
+    Array.isArray(item.result?.steps)
+  )?.result;
   const queries = toolResults.filter((item) => Object.hasOwn(liveTools, item.tool) && item.result?.action).map((item) => item.result);
   const grounded = groundedActionReply(toolResults);
   const resultOperators = toolResults
@@ -213,7 +244,7 @@ function summarizeAgentOutput({ toolCalls, toolResults, rawText, modelId, fallba
   };
 }
 
-export async function chatWithModel({ model, messages, roleId = null, threadId = null, markdown = false, includeMcp = Boolean(threadId), launcher = gameTool(), abortSignal }) {
+export async function chatWithModel({ model, messages, roleId = null, threadId = null, markdown = false, includeMcp = Boolean(threadId), stopMaaTask = null, launcher = gameTool(), abortSignal }) {
   const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
   let extraTools = {};
   if (includeMcp) {
@@ -222,6 +253,12 @@ export async function chatWithModel({ model, messages, roleId = null, threadId =
     } catch {}
   }
   const useMemory = Boolean(threadId);
+  let longTermContext = "";
+  if (useMemory && latest) {
+    try {
+      longTermContext = formatLongTermMemoryBlock(recallMemories(latest, { roleId, limit: 5 }));
+    } catch {}
+  }
   const agent = makeModelAssistant(
     model,
     launcher,
@@ -233,7 +270,7 @@ export async function chatWithModel({ model, messages, roleId = null, threadId =
     mumuTool(),
     isExplicitMumuOnlyLaunch(latest),
     roleId,
-    { markdown, useMemory, extraTools }
+    { markdown, useMemory, extraTools, longTermContext, stopMaaTask }
   );
   const input = useMemory ? latest : messages;
   const execOpts = {
@@ -259,7 +296,7 @@ export async function chatWithModel({ model, messages, roleId = null, threadId =
   });
 }
 
-export async function streamWithModel({ model, messages, roleId = null, threadId = null, markdown = true, includeMcp = true, launcher = gameTool(), abortSignal, onEvent }) {
+export async function streamWithModel({ model, messages, roleId = null, threadId = null, markdown = true, includeMcp = true, stopMaaTask = null, launcher = gameTool(), abortSignal, onEvent }) {
   const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
   let extraTools = {};
   if (includeMcp) {
@@ -268,6 +305,12 @@ export async function streamWithModel({ model, messages, roleId = null, threadId
     } catch {}
   }
   const useMemory = Boolean(threadId);
+  let longTermContext = "";
+  if (useMemory && latest) {
+    try {
+      longTermContext = formatLongTermMemoryBlock(recallMemories(latest, { roleId, limit: 5 }));
+    } catch {}
+  }
   const agent = makeModelAssistant(
     model,
     launcher,
@@ -279,7 +322,7 @@ export async function streamWithModel({ model, messages, roleId = null, threadId
     mumuTool(),
     isExplicitMumuOnlyLaunch(latest),
     roleId,
-    { markdown, useMemory, extraTools }
+    { markdown, useMemory, extraTools, longTermContext, stopMaaTask }
   );
   const input = useMemory ? latest : messages;
   const execOpts = {

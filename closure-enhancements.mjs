@@ -11,7 +11,7 @@ function formatDuration(minutes) {
   return h > 0 ? `${h}h${m}m后满` : `${m}m后满`;
 }
 
-// Sanity Pill + SSE Events
+// Sanity Pill + Live SSE Events
 const sanityPill = el("sanity-pill");
 export async function refreshSanityPill() {
   if (!sanityPill) return;
@@ -27,7 +27,7 @@ export async function refreshSanityPill() {
     if (!estimate) {
       sanityPill.hidden = false;
       sanityPill.textContent = "理智 · 点击同步";
-      sanityPill.title = "点击让可露希尔查一次当前理智，之后可按 6 分钟/点自动推算";
+      sanityPill.title = "点击让可露希尔查一次当前理智，之后按 6 分钟/点自动推算";
       return;
     }
     sanityPill.hidden = false;
@@ -37,20 +37,202 @@ export async function refreshSanityPill() {
 }
 
 if (sanityPill) {
-  sanityPill.onclick = () => {
-    window.closureApp?.send?.("现在还有多少理智");
-  };
+  sanityPill.onclick = () => window.closureApp?.send?.("现在还有多少理智");
 }
 setInterval(refreshSanityPill, 60_000);
 window.addEventListener("closure:context-change", refreshSanityPill);
 
-// SSE Events from Croner Scheduler & Sanity Tracker
+// Draggable & Closable Arknights Screen Monitor PiP Widget
+const pip = el("game-monitor-pip");
+const pipHead = pip?.querySelector(".pip-head");
+const pipViewport = el("pip-viewport");
+const pipFrame = el("pip-frame");
+const pipReticle = el("pip-reticle");
+const pipEmpty = el("pip-empty");
+const pipStatus = el("pip-status");
+const pipDot = el("pip-dot");
+const pipAutoBtn = el("pip-auto");
+const pipOcrBox = el("pip-ocr-box");
+const pipOcrText = el("pip-ocr-text");
+const pipOcrCount = el("pip-ocr-count");
+
+const PIP_POS_KEY = "closure.pip.pos";
+function applySavedPipPos() {
+  if (!pip) return;
+  try {
+    const raw = localStorage.getItem(PIP_POS_KEY);
+    if (!raw) return;
+    const { left, top } = JSON.parse(raw);
+    if (Number.isFinite(left) && Number.isFinite(top)) {
+      const maxX = Math.max(8, window.innerWidth - pip.offsetWidth - 8);
+      const maxY = Math.max(8, window.innerHeight - 60);
+      pip.style.left = `${Math.max(8, Math.min(left, maxX))}px`;
+      pip.style.top = `${Math.max(8, Math.min(top, maxY))}px`;
+      pip.style.right = "auto";
+      pip.style.bottom = "auto";
+    }
+  } catch {}
+}
+
+if (pip && pipHead) {
+  let drag = null;
+  pipHead.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    const rect = pip.getBoundingClientRect();
+    drag = { startX: e.clientX, startY: e.clientY, origLeft: rect.left, origTop: rect.top };
+    pipHead.setPointerCapture(e.pointerId);
+  });
+  pipHead.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    const maxX = Math.max(8, window.innerWidth - pip.offsetWidth - 8);
+    const maxY = Math.max(8, window.innerHeight - 44);
+    const left = Math.max(8, Math.min(drag.origLeft + dx, maxX));
+    const top = Math.max(8, Math.min(drag.origTop + dy, maxY));
+    pip.style.left = `${left}px`;
+    pip.style.top = `${top}px`;
+    pip.style.right = "auto";
+    pip.style.bottom = "auto";
+  });
+  const finishDrag = () => {
+    if (!drag) return;
+    drag = null;
+    try {
+      const r = pip.getBoundingClientRect();
+      localStorage.setItem(PIP_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) }));
+    } catch {}
+  };
+  pipHead.addEventListener("pointerup", finishDrag);
+  pipHead.addEventListener("pointercancel", finishDrag);
+}
+
+function renderScreenTelemetry(data) {
+  if (!pip || !data) return;
+  if (data.activeTask && pip.hidden) {
+    pip.hidden = false;
+    applySavedPipPos();
+  }
+  const active = Boolean(data.activeTask || data.monitor?.enabled);
+  pipDot?.classList.toggle("live", active);
+  if (pipAutoBtn) {
+    const enabled = Boolean(data.monitor?.enabled);
+    pipAutoBtn.dataset.active = String(enabled);
+    pipAutoBtn.textContent = enabled ? "监控中 (点击暂停)" : "自动监控";
+  }
+  if (pipStatus) {
+    if (data.error) pipStatus.textContent = `⚠️ ${data.error}`;
+    else if (data.actionText) pipStatus.textContent = `${data.activeTask ? `[${data.activeTask}] ` : ""}${data.actionText}`;
+    else if (data.hasFrame) pipStatus.textContent = `最近画面：${new Date(data.ts).toLocaleTimeString("zh-CN")}`;
+    else pipStatus.textContent = "待机中 · 等待画面输入";
+  }
+  if (data.hasFrame && pipFrame && pipEmpty) {
+    pipFrame.hidden = false;
+    pipEmpty.hidden = true;
+    pipFrame.src = `/screen/frame?t=${data.ts || Date.now()}`;
+  }
+  if (pipReticle) {
+    if (Array.isArray(data.rect) && data.rect.length === 4) {
+      const [x, y, w, h] = data.rect;
+      pipReticle.hidden = false;
+      pipReticle.style.left = `${(x / 12.8).toFixed(2)}%`;
+      pipReticle.style.top = `${(y / 7.2).toFixed(2)}%`;
+      pipReticle.style.width = `${(w / 12.8).toFixed(2)}%`;
+      pipReticle.style.height = `${(h / 7.2).toFixed(2)}%`;
+    } else {
+      pipReticle.hidden = true;
+    }
+  }
+  if (Array.isArray(data.ocr) && data.ocr.length && pipOcrBox && pipOcrText && pipOcrCount) {
+    pipOcrBox.hidden = false;
+    pipOcrCount.textContent = String(data.ocr.length);
+    pipOcrText.textContent = data.ocr.map((item) => `[${item.rect?.join(",")}] ${item.text}`).join("\n");
+  }
+}
+
+async function openPipMonitor() {
+  if (!pip) return;
+  pip.hidden = !pip.hidden;
+  if (!pip.hidden) {
+    applySavedPipPos();
+    const r = await fetch("/screen/telemetry").catch(() => null);
+    if (r?.ok) renderScreenTelemetry(await r.json());
+  }
+}
+
+el("monitor-open")?.addEventListener("click", openPipMonitor);
+el("monitor-toggle")?.addEventListener("click", openPipMonitor);
+
+el("pip-collapse")?.addEventListener("click", () => {
+  if (!pipViewport) return;
+  pipViewport.hidden = !pipViewport.hidden;
+  el("pip-collapse").textContent = pipViewport.hidden ? "□" : "―";
+});
+
+el("pip-close")?.addEventListener("click", async () => {
+  if (!pip) return;
+  pip.hidden = true;
+  if (pipAutoBtn?.dataset.active === "true") {
+    await fetch("/screen/monitor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    }).catch(() => {});
+  }
+});
+
+el("pip-snap")?.addEventListener("click", async () => {
+  pipStatus.textContent = "正在抓屏（不会点击游戏）…";
+  const r = await fetch("/screen/capture", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ withOcr: false }),
+  });
+  if (r.ok) renderScreenTelemetry(await r.json());
+});
+
+el("pip-ocr")?.addEventListener("click", async () => {
+  pipStatus.textContent = "正在抓屏并运行 OCR 识别…";
+  const r = await fetch("/screen/capture", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ withOcr: true }),
+  });
+  if (r.ok) renderScreenTelemetry(await r.json());
+});
+
+pipAutoBtn?.addEventListener("click", async () => {
+  const next = pipAutoBtn.dataset.active !== "true";
+  const r = await fetch("/screen/monitor", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled: next, intervalMs: 2000 }),
+  });
+  if (r.ok) renderScreenTelemetry(await r.json());
+});
+
+el("pip-stop")?.addEventListener("click", async () => {
+  pipStatus.textContent = "正在发送紧急停止指令…";
+  const r = await fetch("/maa/stop-active", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  pipStatus.textContent = r.ok ? "已发送停止信号。" : "停止请求失败。";
+});
+
+// SSE Events from Scheduler, Sanity & Live Screen
 let eventsSource = null;
 function connectEvents() {
   try {
     eventsSource?.close();
     eventsSource = new EventSource("/events");
     eventsSource.addEventListener("sanity", () => refreshSanityPill());
+    eventsSource.addEventListener("screen", (evt) => {
+      try {
+        renderScreenTelemetry(JSON.parse(evt.data));
+      } catch {}
+    });
     eventsSource.addEventListener("schedule", (evt) => {
       try {
         const data = JSON.parse(evt.data);
@@ -64,15 +246,53 @@ function connectEvents() {
 }
 connectEvents();
 
-// Personal Working Memory & Threads Dialog
+// Working Memory + Long-Term Archival Memory + Export/Import + Threads
 const memDialog = el("memory-dialog");
 const memText = el("memory-content");
 const memStatus = el("memory-status");
+const ltmList = el("ltm-list");
 const threadList = el("memory-threads");
+
+function renderLongTermMemories(memories) {
+  if (!ltmList) return;
+  ltmList.replaceChildren();
+  for (const m of memories || []) {
+    const row = document.createElement("div");
+    row.className = "entry-line";
+    const info = document.createElement("span");
+    info.textContent = `[${m.category} · ★${m.importance}] ${m.content}（命中 ${m.access_count || 1} 次）`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "忘记";
+    del.onclick = async () => {
+      const { role } = getContext();
+      await fetch(`/long-term-memory/${encodeURIComponent(m.id)}?role=${encodeURIComponent(role || "")}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+      });
+      await loadLongTermMemories(el("ltm-query")?.value.trim());
+    };
+    row.append(info, del);
+    ltmList.append(row);
+  }
+  if (!ltmList.children.length) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "暂无长期记忆条目（对话中告知偏好或执行 MAA 作战/扫描后会自动积累）。";
+    ltmList.append(empty);
+  }
+}
+
+async function loadLongTermMemories(query = "") {
+  const { role } = getContext();
+  const url = `/long-term-memory?role=${encodeURIComponent(role || "")}${query ? `&q=${encodeURIComponent(query)}` : ""}`;
+  const r = await fetch(url);
+  if (r.ok) renderLongTermMemories((await r.json()).memories);
+}
 
 async function loadMemoryDialog() {
   const { role, threadId } = getContext();
-  memStatus.textContent = "正在读取本机持久化记忆…";
+  memStatus.textContent = "正在读取 Working Memory 与长期记忆…";
   threadList.replaceChildren();
   const [memRes, threadsRes] = await Promise.all([
     fetch(`/memory?role=${encodeURIComponent(role || "")}&thread=${encodeURIComponent(threadId || "main")}`),
@@ -82,6 +302,7 @@ async function loadMemoryDialog() {
   const thr = await threadsRes.json();
   memText.value = mem.content || "";
   memStatus.textContent = `档案范围：${mem.resourceId}`;
+  await loadLongTermMemories(el("ltm-query")?.value.trim());
   for (const t of thr.threads || []) {
     const row = document.createElement("div");
     row.className = "entry-line";
@@ -121,7 +342,124 @@ el("memory-save")?.addEventListener("click", async () => {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ role, thread: threadId || "main", content: memText.value }),
   });
-  memStatus.textContent = r.ok ? "已保存到 LibSQL Working Memory（模型每次回复会自动携带）。" : "保存失败。";
+  memStatus.textContent = r.ok ? "已保存到 LibSQL Working Memory。" : "保存失败。";
+});
+
+el("ltm-search-btn")?.addEventListener("click", () => loadLongTermMemories(el("ltm-query")?.value.trim()));
+el("ltm-query")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loadLongTermMemories(el("ltm-query").value.trim());
+  }
+});
+
+el("ltm-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { role } = getContext();
+  const content = el("ltm-text").value.trim();
+  if (!content) return;
+  const r = await fetch("/long-term-memory", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      role,
+      category: el("ltm-category").value,
+      importance: Number(el("ltm-importance").value),
+      content,
+    }),
+  });
+  if (r.ok) {
+    el("ltm-text").value = "";
+    await loadLongTermMemories(el("ltm-query")?.value.trim());
+  }
+});
+
+el("memory-export")?.addEventListener("click", async () => {
+  const { role } = getContext();
+  const r = await fetch(`/long-term-memory/export?role=${encodeURIComponent(role || "")}`);
+  if (!r.ok) return;
+  const blob = new Blob([JSON.stringify(await r.json(), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `closure-memory-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+el("memory-import-btn")?.addEventListener("click", () => el("memory-import-file")?.click());
+el("memory-import-file")?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const bundle = JSON.parse(await file.text());
+    const r = await fetch("/long-term-memory/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bundle, role: getContext().role }),
+    });
+    const res = await r.json();
+    memStatus.textContent = r.ok ? `成功导入 ${res.imported} 条长期记忆与备忘录。` : res.error || "导入失败。";
+    await loadMemoryDialog();
+  } catch (err) {
+    memStatus.textContent = "导入失败：" + err.message;
+  }
+});
+
+// Setup & Portability Health Check Dialog
+const setupDialog = el("setup-dialog");
+const setupSummary = el("setup-summary");
+const setupList = el("setup-list");
+
+function renderSetupStatus(s) {
+  if (!setupSummary || !setupList || !s) return;
+  setupSummary.textContent = `数据目录：${s.dataDir}${s.portableMode ? "（便携目录模式）" : ""}`;
+  setupList.replaceChildren();
+  const rows = [
+    ["Node.js 运行时", s.node?.ok, `${s.node?.version || ""} ${s.node?.ok ? "满足 >= 22.13" : "请升级至 Node 22.13+"}`],
+    ["本地知识库 (MiniSearch)", s.knowledge?.ok, `${s.knowledge?.docCount || 0} 篇文档（${s.knowledge?.bundled ? "仓库内置开箱即用" : s.knowledge?.root}）`],
+    ["公招词条库 (GameData)", s.recruitPool?.ok, `${s.recruitPool?.count || 0} 名可招募干员`],
+    ["大模型接口 (BYOK)", Boolean(s.model?.configured), s.model?.configured ? `${s.model.model}${s.model.source === "env" ? " (.env)" : " (DPAPI)"}` : "未配置（可继续使用纯本地指令模式）"],
+    ["Python + RapidOCR 引擎", Boolean(s.python?.available), s.python?.available ? `cv2:${s.python.cv2 ? "✓" : "✗"} rapidocr:${s.python.rapidocr ? "✓" : "✗"}` : "未检测到 Python 3（仅影响内嵌 MaaCore / OCR）"],
+    ["MAA 客户端与 MaaCore", Boolean(s.maa?.found), s.maa?.found ? `${s.maa.entry} (${s.maa.gui?.clientType || "未读到区服"} · ${s.maa.gui?.connectConfig || "未知连接"})` : "未配置（点下方一键扫描或侧栏手动指定）"],
+    ["明日方舟客户端", Boolean(s.game?.ok), [s.game?.official ? "官服✓" : "", s.game?.mumuArknights || s.game?.mumuPlayer ? "MuMu✓" : ""].filter(Boolean).join(" ") || "未检测到桌面快捷方式"],
+  ];
+  for (const [label, ok, detail] of rows) {
+    const row = document.createElement("div");
+    row.className = "entry-line";
+    const nameEl = document.createElement("span");
+    nameEl.textContent = label;
+    const statusEl = document.createElement("span");
+    statusEl.className = ok ? "setup-ok" : "setup-warn";
+    statusEl.textContent = `${ok ? "✅" : "⚠️"} ${detail}`;
+    row.append(nameEl, statusEl);
+    setupList.append(row);
+  }
+}
+
+el("setup-open")?.addEventListener("click", async () => {
+  if (!setupDialog.open) setupDialog.showModal();
+  setupSummary.textContent = "正在体检本机环境与迁移状态…";
+  const r = await fetch("/setup");
+  if (r.ok) renderSetupStatus(await r.json());
+});
+
+el("setup-scan")?.addEventListener("click", async () => {
+  setupSummary.textContent = "正在扫描常用桌面、安装目录及 MuMu 路径…";
+  const r = await fetch("/setup/discover", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  if (r.ok) {
+    const payload = await r.json();
+    renderSetupStatus(payload.status);
+  }
+});
+
+el("setup-model-btn")?.addEventListener("click", () => {
+  setupDialog?.close();
+  el("model-settings")?.click();
 });
 
 // MCP Hub Dialog
@@ -232,8 +570,7 @@ function renderSchedules(schedules) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "toggle", id: s.id, enabled: !s.enabled, role: getContext().role }),
       });
-      const data = await r.json();
-      renderSchedules(data.schedules);
+      renderSchedules((await r.json()).schedules);
     };
     const del = document.createElement("button");
     del.type = "button";
@@ -244,8 +581,7 @@ function renderSchedules(schedules) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "delete", id: s.id, role: getContext().role }),
       });
-      const data = await r.json();
-      renderSchedules(data.schedules);
+      renderSchedules((await r.json()).schedules);
     };
     actions.append(toggle, " ", del);
     row.append(info, actions);
@@ -263,8 +599,7 @@ el("schedule-open")?.addEventListener("click", async () => {
   if (!schDialog.open) schDialog.showModal();
   const { role } = getContext();
   const r = await fetch(`/schedules?role=${encodeURIComponent(role || "")}`);
-  const data = await r.json();
-  renderSchedules(data.schedules);
+  renderSchedules((await r.json()).schedules);
 });
 
 el("schedule-form")?.addEventListener("submit", async (e) => {
@@ -307,7 +642,7 @@ el("sch-preset-penguin")?.addEventListener("click", () => {
   el("sch-msg").value = "刷新国服最新关卡掉率缓存";
 });
 
-// Copilot download helper exposed cleanly on container elements
+// Copilot Download Helper
 export async function handleCopilotDownload(id, button) {
   button.disabled = true;
   const orig = button.textContent;

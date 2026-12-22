@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { MCPClient } from "@mastra/mcp";
+import { appDataDir } from "./runtime-paths.mjs";
 
 export const MCP_PRESETS = {
   penguin_stats: {
@@ -19,7 +19,7 @@ let activeHub = null;
 let cachedTools = { at: 0, configKey: "", tools: {}, errors: {}, servers: [] };
 
 function configPath() {
-  return path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "mcp.json");
+  return path.join(appDataDir(), "mcp.json");
 }
 
 function isLoopbackHost(hostname) {

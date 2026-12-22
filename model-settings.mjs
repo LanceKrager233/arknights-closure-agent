@@ -2,10 +2,26 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import path from "node:path";
+import { appDataDir, loadDotEnv } from "./runtime-paths.mjs";
 
-export const modelConfigFile = path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "model.json");
+export const modelConfigFile = path.join(appDataDir(), "model.json");
+function resolveConfigFile(file) {
+  return file === modelConfigFile ? path.join(appDataDir(), "model.json") : file;
+}
+
+function envModelFallback() {
+  loadDotEnv();
+  const apiKey = process.env.RIIC_API_KEY?.trim();
+  const model = process.env.RIIC_MODEL?.trim();
+  const baseURL = process.env.RIIC_BASE_URL?.trim() || "";
+  if (!apiKey || !model) return null;
+  try {
+    return validateModelSettings({ model, baseURL, apiKey });
+  } catch {
+    return null;
+  }
+}
 
 function powershellPath() {
   return path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -52,6 +68,7 @@ async function readRecord(file) {
 }
 
 export async function saveModelSettings(settings, file = modelConfigFile, protect = protectSecret) {
+  file = resolveConfigFile(file);
   const reuse = settings.apiKey == null || (typeof settings.apiKey === "string" && !settings.apiKey.trim());
   const valid = validateModelSettings(reuse ? {...settings,apiKey:"configured"} : settings);
   let protectedKey;
@@ -74,15 +91,23 @@ export async function saveModelSettings(settings, file = modelConfigFile, protec
 }
 
 export async function readModelSettings(file = modelConfigFile, unprotect = unprotectSecret) {
-  const record = await readRecord(file);
-  if (!record) return null;
+  const target = resolveConfigFile(file);
+  const record = await readRecord(target);
+  if (!record) return file === modelConfigFile ? envModelFallback() : null;
   return validateModelSettings({model:record.model, baseURL:record.baseURL, apiKey:await unprotect(record.protectedKey)});
 }
 
-export async function clearModelSettings(file = modelConfigFile) { await rm(file,{force:true}); }
+export async function clearModelSettings(file = modelConfigFile) { await rm(resolveConfigFile(file),{force:true}); }
 
 export async function publicModelSettings(file = modelConfigFile) {
-  const record = await readRecord(file);
-  if (!record) return {configured:false};
+  const target = resolveConfigFile(file);
+  const record = await readRecord(target);
+  if (!record) {
+    if (file === modelConfigFile) {
+      const envFallback = envModelFallback();
+      if (envFallback) return { model: envFallback.model, baseURL: envFallback.baseURL, configured: true, source: "env" };
+    }
+    return { configured: false };
+  }
   return {model:record.model,baseURL:record.baseURL,configured:true};
 }

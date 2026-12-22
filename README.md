@@ -1,47 +1,43 @@
-# 可露希尔 · 明日方舟独立助手
+# 可露希尔 · 明日方舟个人 AI Agent
 
-Windows 本地原型。支持真实模型 BYOK、本地干员与基建技能图鉴、RIIC/MAA 知识检索、RIIC-Web 项目检索，以及明日方舟、MuMu 和 MAA 本机启动工具。
+开箱即用的明日方舟个人桌宠 Agent（Windows 桌面 / 本地 Web 工作台 + Stdio MCP 服务），将大模型推理、多层级长期记忆、嵌入式 MaaCore 控制、实时游戏监控小窗与开源明日方舟工具链融为一体。
 
-## 运行
+---
 
-推荐 Node.js 24。运行完整测试需支持 TypeScript 类型擦除和 `node:module` 的 `registerHooks`，并将 `rg` 加入 PATH。
+## 快速开始（其他用户下载后直接使用）
 
-```powershell
-npm ci
-npm test
-npm start
-```
+1. **安装环境**：Node.js `>= 22.13`（推荐 Node 24；仅依赖 Python 3 + MAA 原生核心执行游戏内识别/挂机/抓屏，纯对话、查图鉴、公招与企鹅物流规划无需 Python）。
+2. **安装依赖与启动**：
+   ```powershell
+   npm install
+   npm start
+   ```
+   Windows 用户也可直接双击 [start-closure.bat](start-closure.bat) 自动完成依赖安装与启动。
+3. **打开工作台与开箱体检**：
+   - 访问 <http://127.0.0.1:5218/>（只监听本机回环地址，设置 `.env` 中 `RIIC_BUTLER_PORT` 可改端口）。
+   - 点击侧栏或顶部的 **「环境体检」**，一键自动扫描本机 MAA、明日方舟客户端与 MuMu 模拟器入口，并配置真实大模型 Key（支持界面 DPAPI 加密或 `.env` `RIIC_MODEL` / `RIIC_API_KEY`）。
+4. **整包便携迁移**：
+   - 在 `.env` 中设置 `RIIC_BUTLER_DATA_DIR=./.closure-data` 后，角色档案、长期记忆、LibSQL 对话线程、MAA 缓存与作业文件将全部保存在同一目录内；亦可在「个人记忆」面板中一键导出/导入备份 JSON。
 
-打开 <http://127.0.0.1:5218/>。设置 `RIIC_BUTLER_PORT` 可修改端口。只监听本机回环地址。
+---
 
-## 常用入口
+## 核心能力与开源架构
 
-- 罗德岛的「干员图鉴」支持外号和关键词组合，如 `42 近卫`。选择干员可查看完整基建技能。帝江号可以直接问「谁适合总控中枢？」。
-- 「角色与养成」可添加角色、管理目标和预留材料。MAA 识别结果不含游戏 UID，识别后请在回执中核对 UID 并点击「保存识别结果到角色」。未经确认的扫描仅供当前会话临时查询。切换角色会清空模型上下文和待确认任务，已有消息仍可查看。
-- 「开始唤醒」需要本机已配置 MAA，且能从命令行运行 `python`。选择客户端和连接方式后，PC 端可能弹出 Windows 管理员授权。唤醒期间可以继续聊天，其他游戏操作请等唤醒结束后再执行。
-- 「MAA 工作台」显示连接和任务状态。游戏操作依赖本机 Windows 客户端和 MAA 配置。聊天中准备的操作先核对摘要再执行。连接中断或结果未知时，先查看 MAA 和游戏状态，避免重复操作。
-- 勾选「将当前会话保存到本机」后，浏览器保存消息、草稿和相关回执。Ctrl+K 搜索会话。角色档案单独存放在 `%LOCALAPPDATA%\RIIC-Butler\player.sqlite`。
-- 使用本地指令无需模型。点击顶部模式按钮配置模型。API Key 由 Windows DPAPI 加密，更换服务商或接口地址时须重新填写。模型模式会将当前问题、最近最多 12 条上下文及相关工具结果发送至所选服务商。
+| 模块 | 采用开源栈 / 数据源 | 核心能力 |
+| :--- | :--- | :--- |
+| **HTTP 与流式网关** | `hono`, `@hono/node-server` | `POST /chat/stream` 实时 SSE 打字机流与工具进度，`/events` 后台实时推送 |
+| **嵌入式 MAA 核心** | `MaaCore` (`asst` DLL) + [maa-engine.mjs](maa-engine.mjs) | 统一调用日常长草链、自动作战、PRTS Copilot 编号下载直跑、`Depot`/`OperBox`/`ReadSanity` 与 `inspect_maa_config` |
+| **可移动监控小窗** | [screen-monitor.mjs](screen-monitor.mjs) + [maa-screen.py](maa-screen.py) | 界面内可拖拽、可折叠、可关闭的《明日方舟》监控浮窗：显示实时画面、MaaCore 识别框/动作状态、OCR 文字与紧急停止 |
+| **多层级长期记忆** | `@mastra/memory`, `@mastra/libsql`, `MiniSearch`, OpenClaw `MEMORY.md` | Working Memory 个人档案 + SQLite 长期记忆库（重要度 × 时间衰减 × BM25 混合检索 + 去重合并）+ 行动日志自动沉淀 + 备份导出/导入 |
+| **开源生态工具链** | Penguin Stats API v2 & MCP, PRTS Copilot (`prts.maa.plus`), `Kengxxiao/ArknightsGameData`, `croner` | 材料最省理智刷图排行、干员库比对抄作业、官方公招词条计算、北京时间 Croner 定时提醒与 6 分钟/点理智推算 |
+| **MCP 双向生态** | `@mastra/mcp` (`MCPClient` & `MCPServer`) | 一键挂载企鹅物流官方 MCP 或自定义 HTTPS/Localhost MCP；`npm run mcp` 作为 Stdio MCP Server 接入 Codex/Claude/Cursor |
+| **安全 Markdown UI** | `marked`, `dompurify` | 完整渲染 GFM 表格与代码块并严格 XSS 清洗 |
 
-## 小黑盒抽卡记录
+---
 
-1. 在罗德岛首页打开「抽卡记录与分析」。点「管理角色」添加游戏角色，使用明日方舟 UID，选择对应区服。
-2. 在小黑盒的明日方舟抽卡分析页查找「数据管理」。若版本提供导出链接，可把 HTTPS 直链粘贴到导入框。需要登录或跳转的链接，请自行在浏览器下载 JSON 文件后选择文件。不要把私人链接发到聊天或公开分享。
-3. 点击「预览导入」，核对 UID、日期和新增数量，再点「确认导入」。预览有效期 5 分钟。文件最大 16 MB，每次最多 10 万抽。
-4. 在页面筛选卡池、查看六星时间线、排行和逐抽详情。也可直接问「分析我的抽卡记录」「标准寻访的六星率」「最近出了哪些六星」。报告在本机生成。
+## 常用脚本
 
-支持[公开导入器](https://github.com/FrostN0v0/nonebot-plugin-skland/blob/master/nonebot_plugin_skland/services/gacha.py)使用的结构。下面是虚构样例，时间为 Unix 秒，星级从 0 起，最后一项为首次获得标记。
-
-```json
-{"info":{"uid":"123456789"},"data":{"1712345678":{"p":"标准寻访","c":[["能天使",5,true]]}}}
-```
-
-同一角色按时间戳和批内位置去重。已有批次与导入内容冲突时整次拒绝写入。记录保存在本机角色数据库，清空只影响当前角色的抽卡记录，已保存的对话摘要需另行删除。分析按同名卡池合并，不能据此确定跨池保底、UP 或抽歪情况。
-
-## 可选本地知识库
-
-默认读取 `%USERPROFILE%\Documents\knowledge\RIIC-knowledge` 下的 `docs`。也可设置 `RIIC_BUTLER_KB_DIR` 指向包含 `docs` 的目录。源码检索默认搜索独立助手仓库。若需搜索 RIIC-Web，启动前将 `RIIC_PROJECT_DIR` 设为对应工作树根目录。
-
-## 安全边界
-
-启动工具只接受固定或本机选择的 `.exe` / `.lnk`。项目检索排除 `.env`、密钥、用户数据、构建产物和私有求解器。
+- `npm start`：启动本地助手服务端（<http://127.0.0.1:5218/>）
+- `npm run mcp`：以 Stdio 模式启动 Closure MCP Server
+- `npm run sync:gamedata`：从 `Kengxxiao/ArknightsGameData` 同步最新国服公开招募干员池到 `data/recruit-pool.json`
+- `npm test`：运行单元测试套件（`node --test *.test.mjs`）

@@ -6,6 +6,7 @@ import { findMaaEntry } from "./desktop-maa.mjs";
 import { gameShortcut, shortcutFolders } from "./windows-folders.mjs";
 import { stat } from "node:fs/promises";
 import { mumuTool, readEntry } from "./desktop-game.mjs";
+import { appDataDir, resolvePythonExecutable } from "./runtime-paths.mjs";
 
 const run = promisify(execFile);
 export async function wakeMaa(client,connection) {
@@ -38,7 +39,13 @@ export async function wakeMaa(client,connection) {
         }
       }
     }
-    await run("python",["-I",fileURLToPath(new URL("./maa-wakeup.py",import.meta.url)),path.dirname(entry),client,connection,game],{windowsHide:true,timeout:270000});
+    const py = await resolvePythonExecutable();
+    if (!py) return "未检测到可用的 Python 3（可安装 Python 或在 .env 中设置 RIIC_PYTHON）。";
+    await run(py.command, [...py.prefixArgs, "-I", fileURLToPath(new URL("./maa-wakeup.py", import.meta.url)), path.dirname(entry), client, connection, game], {
+      windowsHide: true,
+      timeout: 270000,
+      env: { ...process.env, RIIC_BUTLER_DATA_DIR: appDataDir() },
+    });
     return "博士，MAA 已完成开始唤醒。";
   } catch (error) {
     if(error.code===6) return "未找到 PC 游戏本体，请用「选择游戏入口」指定 Arknights.exe。";

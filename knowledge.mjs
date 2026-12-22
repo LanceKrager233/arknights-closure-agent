@@ -3,14 +3,12 @@ import operatorAliases from "./data/operator-aliases.json" with { type: "json" }
 import operators from "./data/operator-catalog.json" with { type: "json" };
 import MiniSearch from "minisearch";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+import { resolveKnowledgeRoot } from "./runtime-paths.mjs";
 
-export const defaultKnowledgeRoot =
-  process.env.RIIC_BUTLER_KB_DIR?.trim() ||
-  path.join(homedir(), "Documents", "knowledge", "RIIC-knowledge");
+export const defaultKnowledgeRoot = resolveKnowledgeRoot();
 
 const cache = new Map();
 const indexLifetime = 15000;

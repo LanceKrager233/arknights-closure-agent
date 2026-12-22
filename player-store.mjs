@@ -1,8 +1,8 @@
 import {DatabaseSync} from "node:sqlite";
 import {mkdirSync} from "node:fs";
-import {homedir} from "node:os";
 import path from "node:path";
 import {randomUUID} from "node:crypto";
+import {appDataDir} from "./runtime-paths.mjs";
 import items from "./data/item-names.json" with {type:"json"};
 import operators from "./data/operator-catalog.json" with {type:"json"};
 import {inventoryCountReply,materialId,parseInventoryRequest} from "./inventory.mjs";
@@ -15,7 +15,7 @@ const operatorNames=operators.map(o=>o.name).sort(byLength);
 let db;
 function database(){
   if(db)return db;
-  const dir=path.join(process.env.LOCALAPPDATA||homedir(),"RIIC-Butler");mkdirSync(dir,{recursive:true});
+  const dir=appDataDir();mkdirSync(dir,{recursive:true});
   const connection=new DatabaseSync(path.join(dir,"player.sqlite"));
   try{
     connection.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -47,7 +47,21 @@ function database(){
       enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
       last_run INTEGER,
       created_at INTEGER NOT NULL
-    );`);
+    );
+    CREATE TABLE IF NOT EXISTS long_term_memories(
+      id TEXT PRIMARY KEY,
+      role TEXT REFERENCES roles(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      content TEXT NOT NULL,
+      tags TEXT NOT NULL,
+      importance INTEGER NOT NULL DEFAULT 3 CHECK(importance BETWEEN 1 AND 5),
+      source TEXT NOT NULL DEFAULT 'assistant',
+      embedding TEXT,
+      access_count INTEGER NOT NULL DEFAULT 1,
+      last_accessed INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ltm_by_role ON long_term_memories(role, last_accessed DESC);`);
   }catch(error){connection.close();throw error;}
   db=connection;
   return db;
@@ -260,4 +274,50 @@ export function markScheduleLastRun(id,ts=Date.now()){
 
 export function deleteScheduleRow(id){
   return database().prepare("DELETE FROM schedules WHERE id=?").run(id).changes>0;
+}
+
+export function listLongTermMemoryRows(role=null){
+  const rows=role
+    ?database().prepare("SELECT * FROM long_term_memories WHERE role IS NULL OR role=? ORDER BY importance DESC, last_accessed DESC").all(role)
+    :database().prepare("SELECT * FROM long_term_memories ORDER BY importance DESC, last_accessed DESC").all();
+  return rows.map(r=>({
+    ...r,
+    tags:JSON.parse(r.tags||"[]"),
+    embedding:r.embedding?JSON.parse(r.embedding):null,
+  }));
+}
+
+export function upsertLongTermMemoryRow({id=randomUUID(),role=null,category="note",content,tags=[],importance=3,source="assistant",embedding=null}){
+  if(role)requireRole(role);
+  const now=Date.now();
+  const safeImportance=Math.max(1,Math.min(5,Math.round(Number(importance)||3)));
+  const tagJson=JSON.stringify(Array.isArray(tags)?[...new Set(tags.map(String).filter(Boolean))]:[]);
+  const embJson=Array.isArray(embedding)?JSON.stringify(embedding):null;
+  database().prepare(`INSERT INTO long_term_memories(id,role,category,content,tags,importance,source,embedding,access_count,last_accessed,created_at)
+    VALUES (?,?,?,?,?,?,?,?,1,?,?)
+    ON CONFLICT(id) DO UPDATE SET
+      category=excluded.category,
+      content=excluded.content,
+      tags=excluded.tags,
+      importance=excluded.importance,
+      source=excluded.source,
+      embedding=COALESCE(excluded.embedding, long_term_memories.embedding),
+      last_accessed=excluded.last_accessed`)
+    .run(id,role||null,category,content,tagJson,safeImportance,source,embJson,now,now);
+  return database().prepare("SELECT * FROM long_term_memories WHERE id=?").get(id);
+}
+
+export function touchLongTermMemoryRows(ids=[]){
+  if(!ids.length)return;
+  const now=Date.now();
+  const stmt=database().prepare("UPDATE long_term_memories SET access_count=access_count+1, last_accessed=? WHERE id=?");
+  writeTransaction(()=>{for(const id of ids)stmt.run(now,id);});
+}
+
+export function deleteLongTermMemoryRow(id){
+  return database().prepare("DELETE FROM long_term_memories WHERE id=?").run(id).changes>0;
+}
+
+export function dataDirPath(){
+  return appDataDir();
 }

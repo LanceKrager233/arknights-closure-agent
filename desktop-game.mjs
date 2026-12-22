@@ -7,6 +7,7 @@ import { gameShortcut, shortcutFolders } from "./windows-folders.mjs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { appDataDir } from "./runtime-paths.mjs";
 import { createTool } from "@mastra/core/tools";
 import { Agent } from "@mastra/core/agent";
 import { z } from "zod";
@@ -22,13 +23,16 @@ export async function checkedEntry(entry) {
   return entry;
 }
 
-const configFile = path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "game.json");
+const configFile = path.join(appDataDir(), "game.json");
+function resolveCfg(file) {
+  return file === configFile ? path.join(appDataDir(), "game.json") : file;
+}
 
 const playerName = /^(?:MuMuPlayer|MuMu模拟器|NemuPlayer)(?:[ -]?\d+)?\.(?:lnk|exe)$/i;
 
 async function savedEmulator(config, playerOnly) {
   try {
-    const {entry,kind}=JSON.parse((await readFile(config,"utf8")).replace(/^\uFEFF/,""));
+    const {entry,kind}=JSON.parse((await readFile(resolveCfg(config),"utf8")).replace(/^\uFEFF/,""));
     if (kind !== "emulator" || typeof entry !== "string") return null;
     const isPlayer=playerName.test(path.basename(entry));
     if (isPlayer!==playerOnly || (!isPlayer && !/\.lnk$/i.test(entry))) return null;
@@ -63,7 +67,8 @@ export async function findMumuEntry({programFiles=process.env.ProgramFiles||"C:\
 }
 
 export async function readEntry(file = configFile) {
-  try { return JSON.parse((await readFile(file, "utf8")).replace(/^\uFEFF/,"")).entry; }
+  const target = resolveCfg(file);
+  try { return JSON.parse((await readFile(target, "utf8")).replace(/^\uFEFF/,"")).entry; }
   catch (error) {
     if (error.code === "ENOENT") return process.env.RIIC_ARKNIGHTS_ENTRY || defaultEntry;
     throw error;
@@ -71,12 +76,13 @@ export async function readEntry(file = configFile) {
 }
 
 export async function saveEntry(entry, file = configFile, kind) {
+  const target = resolveCfg(file);
   await checkedEntry(entry);
-  await mkdir(path.dirname(file), { recursive: true });
-  const temp = file + "." + randomUUID();
+  await mkdir(path.dirname(target), { recursive: true });
+  const temp = target + "." + randomUUID();
   try {
     await writeFile(temp, JSON.stringify({ entry, kind }), "utf8");
-    await rename(temp, file);
+    await rename(temp, target);
   } finally { await rm(temp, { force: true }); }
 }
 

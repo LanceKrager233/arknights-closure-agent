@@ -1,10 +1,10 @@
 import {randomBytes,createHash,randomUUID} from "node:crypto";
 import {mkdir,readFile,writeFile,rename,rm} from "node:fs/promises";
-import {homedir} from "node:os";
 import path from "node:path";
 import {protectSecret,unprotectSecret} from "./model-settings.mjs";
+import {appDataDir} from "./runtime-paths.mjs";
 
-const file=path.join(process.env.LOCALAPPDATA||homedir(),"RIIC-Butler","website-device.json");
+const file=path.join(appDataDir(),"website-device.json");
 const site=new URL(process.env.RIIC_WEBSITE_ORIGIN||"https://riic.autos").origin;
 if(!site.startsWith("https://")&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(site))throw Error("RIIC 网站地址需使用 HTTPS 或本机回环地址。");
 const pending=new Map();

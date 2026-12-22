@@ -1,5 +1,8 @@
 import { recordAction,oldAction } from "./player-store.mjs";
 import { recordSanity } from "./scheduler.mjs";
+import { appDataDir, resolvePythonExecutable } from "./runtime-paths.mjs";
+import { updateActionTelemetry, updateLiveFrame } from "./screen-monitor.mjs";
+import { recordEpisodeMemory } from "./long-term-memory.mjs";
 import {canonicalMaterialName,materialId,exportFormats,depotExport,inventoryCountReply,mergeInventoryRequest,readInventory,inventorySubject} from "./inventory.mjs";
 export {canonicalMaterialName,inventoryQuantitySubject,inventoryCountReply,inventoryReport} from "./inventory.mjs";
 import itemNames from "./data/item-names.json" with {type:"json"};
@@ -9,7 +12,8 @@ import fields from "./data/maa-task-fields.json" with {type:"json"};
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, stat, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +30,7 @@ const fileTasks={Copilot:"普通作业",SSSCopilot:"保全派驻作业",ParadoxC
 const coreNames={StartUp:"唤醒指定客户端",Recruit:"按条件公招",Infrast:"按条件换班",Mall:"按条件收信用",Award:"领取指定奖励",Roguelike:"指定主题肉鸽",Reclamation:"指定模式生息演算",Custom:"游戏内自定义任务",SingleStep:"单步战斗指令",OperProgress:"消耗材料培养干员"};
 const names={InspectOperator:"查询指定干员",InspectMaterial:"查询指定物品",CountOperators:"统计当前干员数量",ReadSanity:"查询当前理智",FarmMaterial:"按掉落数量刷材料",RecruitCalc:"计算当前公招标签",DepotExport:"识别并导出仓库",...coreNames,...maaActions,...nativeActions,...fileTasks,Fight:"指定关卡作战",Depot:"识别仓库",OperBox:"识别干员",Capture:"截取游戏画面",SwitchTheme:"更换主页主题",StrongholdProtocol:"卫戍协议",CloseDown:"关闭游戏"};
 const ps=path.join(process.env.SystemRoot||"C:/Windows","System32/WindowsPowerShell/v1.0/powershell.exe");
-const stepSchema=z.object({action:z.enum(Object.keys(names)),stage:z.string().regex(/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/).max(32).optional(),times:z.number().int().positive().max(999).optional(),value:z.string().trim().min(1).max(160).optional(),material:z.string().trim().min(1).max(64).optional(),quantity:z.number().int().positive().max(9999).optional(),optionsJson:z.string().max(12000).optional()}).strict();
+const stepSchema=z.object({action:z.enum(Object.keys(names)),stage:z.string().regex(/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/).max(32).optional(),times:z.number().int().positive().max(999).optional(),value:z.string().trim().min(1).max(160).optional(),material:z.string().trim().min(1).max(64).optional(),quantity:z.number().int().positive().max(9999).optional(),copilotId:z.number().int().positive().max(999999999).optional(),optionsJson:z.string().max(12000).optional()}).strict();
 export const planSchema=z.object({steps:z.array(stepSchema).min(1).max(12)});
 const appOwned=new Set(["filename","copilot_list","list","enable","report_to_penguin","report_to_yituliu","penguin_id","yituliu_id"]);
 function checkType(value,type){
@@ -78,12 +82,13 @@ export function preparePlan(input){
       materialId(s.material);
     }else if(s.material||s.quantity)throw Error("材料目标只能用于按掉落刷材料。");
     if((s.stage||s.times)&&!["Fight","FarmMaterial"].includes(s.action))throw Error("指定关卡和次数请使用 Fight。");
+    if(s.copilotId&&s.action!=="Copilot")throw Error("copilotId 仅可用于自动抄作业 Copilot。");
     if(s.action==="DepotExport"&&!Object.hasOwn(exportFormats,s.value))throw Error("请选择仓库导出格式。");
     const needsValue=["InspectOperator","InspectMaterial","DepotExport","Settings-Stage1","Settings-ConnectAddress","SwitchTheme","StrongholdProtocol"].includes(s.action);
     if(needsValue!==Boolean(s.value))throw Error(needsValue?"请说明目标设置。":"该任务不接受额外设置。");
     if(s.action==="StrongholdProtocol"&&!["score","badge"].includes(s.value))throw Error("请选择刷分或刷角标。");
   }
-  const summary=steps.map(s=>(s.action==="FarmMaterial"?s.stage.toUpperCase()+" 本轮刷到 "+itemNames[materialId(s.material)]+" × "+s.quantity+" 即停"+(s.times?"，最多 "+s.times+" 次":"")+"（不用药、不碎石）":s.action==="Fight"?s.stage.toUpperCase()+" × "+s.times+"（不用药、不碎石）":names[s.action]+(s.value?" · "+s.value:"")+(Object.hasOwn(fileTasks,s.action)?"（执行时选本机文件）":""))+(s.action==="Custom"?" · "+options(s).task_names.map(k=>customEntries[k]||k).join("、")+(options(s).params?" "+JSON.stringify(options(s).params):""):s.optionsJson?" "+JSON.stringify(options(s)):"")).join(" → ");
+  const summary=steps.map(s=>(s.action==="FarmMaterial"?s.stage.toUpperCase()+" 本轮刷到 "+itemNames[materialId(s.material)]+" × "+s.quantity+" 即停"+(s.times?"，最多 "+s.times+" 次":"")+"（不用药、不碎石）":s.action==="Fight"?s.stage.toUpperCase()+" × "+s.times+"（不用药、不碎石）":s.action==="Copilot"&&s.copilotId?"自动抄作业 #"+s.copilotId:names[s.action]+(s.value?" · "+s.value:"")+(Object.hasOwn(fileTasks,s.action)?"（执行时选本机文件）":""))+(s.action==="Custom"?" · "+options(s).task_names.map(k=>customEntries[k]||k).join("、")+(options(s).params?" "+JSON.stringify(options(s).params):""):s.optionsJson?" "+JSON.stringify(options(s)):"")).join(" → ");
   return {steps,summary};
 }
 export const planTool=createTool({id:"prepare_maa_tasks",description:"把玩家口语指令整理为有序任务。只生成待执行步骤。支持 "+Object.entries(names).map(([k,v])=>v+"="+k).join("、")+"。按材料目标刷图用 FarmMaterial，stage 为关卡，material 为游戏材料中文名，quantity 为本轮掉落数，times 可选。算公招标签用 RecruitCalc，从当前标签页读取；导出仓库用 DepotExport，value 取 csv、markdown、arkplanner、lolicon，表格默认 csv。Fight 必须有 stage、times；SwitchTheme 的 value 为主题名，StrongholdProtocol 为 score 或 badge。有具体限制时用对应核心任务和 optionsJson 编码，先查 describe_maa_task。没有限制的日常任务可以复用 MAA 配置。",inputSchema:planSchema,execute:async input=>preparePlan(input)});
@@ -130,6 +135,11 @@ export function localPlan(message){
   return preparePlan({steps});
 }
 function coreParams(step){
+  if(step.action==="Copilot"&&step.copilotId){
+    const file=path.join(appDataDir(),"copilots",`maa-copilot-${step.copilotId}.json`);
+    if(!existsSync(file))throw Error(`未找到已下载的作业 #${step.copilotId}，请先搜索并下载。`);
+    return {filename:file,formation:true};
+  }
   if(step.action==="FarmMaterial")return {stage:step.stage.toUpperCase(),drops:{[materialId(step.material)]:step.quantity},
     ...(step.times?{times:step.times}:{}),series:1,medicine:0,medicine_expire_days:0,stone:0};
   if(step.action==="RecruitCalc")return {select:[],confirm:[-1],times:1,set_time:false,refresh:false,expedite:false};
@@ -210,7 +220,7 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
     }
     const coreType=({InspectOperator:"OperBox",InspectMaterial:"Depot",CountOperators:"OperBox",FarmMaterial:"Fight",RecruitCalc:"Recruit",DepotExport:"Depot"})[step.action]||step.action;
     const params={...coreParams(step),...options(step)};
-    if(Object.hasOwn(fileTasks,step.action)||(step.action==="Infrast"&&params.mode===1000)){
+    if((Object.hasOwn(fileTasks,step.action)&&!params.filename)||(step.action==="Infrast"&&params.mode===1000)){
       const files=await chooseFile(step.action==="VideoRecognition",["Copilot","ParadoxCopilot"].includes(step.action));
       if(!files.length)throw Error("已取消选择文件。");
       if(files.length===1)params.filename=files[0];
@@ -219,16 +229,30 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
     }
     const dir=await mkdtemp(path.join(tmpdir(),"closure-maa-"));j.dir=dir;
     const title=j.text;
+    let lastLiveMtime=0;
     const ticker=setInterval(async()=>{
+      if(j.dir!==dir)return;
       const note=await readFile(path.join(dir,"progress.txt"),"utf8").catch(()=>"");
       if(note&&j.dir===dir)j.text=title+" · "+note;
+      const liveMeta=await stat(path.join(dir,"live.png")).catch(()=>null);
+      const liveJson=await readFile(path.join(dir,"live.json"),"utf8").then(JSON.parse).catch(()=>null);
+      if(liveMeta&&liveMeta.mtimeMs!==lastLiveMtime){
+        lastLiveMtime=liveMeta.mtimeMs;
+        const bytes=await readFile(path.join(dir,"live.png")).catch(()=>null);
+        if(bytes)updateLiveFrame({bytes,source:"maacore-job",activeTask:step.action,actionText:liveJson?.actionText||j.text,rect:liveJson?.rect||null});
+      }else if(liveJson){
+        updateActionTelemetry({activeTask:step.action,actionText:liveJson.actionText||j.text,rect:liveJson.rect||null});
+      }
     },750);
     try{
       await writeFile(path.join(dir,"request.json"),JSON.stringify({type:coreType,params,sequence,recruitCalc:step.action==="RecruitCalc"}));
       if(j.cancelled)return;
-      await run("python",["-I",fileURLToPath(new URL("./maa-wakeup.py",import.meta.url)),path.dirname(entry),"auto","auto","",dir],{windowsHide:true,timeout:4*3600000});
-      if(step.action==="ReadSanity"){j.image=await readFile(path.join(dir,"screen.png"));const [value,max]=JSON.parse(await readFile(path.join(dir,"sanity.json"),"utf8"));const at=Date.now();j.sanity={current:value,max,at};if(j.role)try{recordSanity(j.role,value,max,at);}catch{}j.detail="博士！你现在的理智是 "+value+" / "+max+"。";}
-      if(step.action==="Capture")j.image=await readFile(path.join(dir,"screen.png"));
+      const py=await resolvePythonExecutable();
+      if(!py)throw Object.assign(new Error("python missing"),{code:19});
+      updateActionTelemetry({activeTask:step.action,actionText:j.text,rect:null});
+      await run(py.command,[...py.prefixArgs,"-I",fileURLToPath(new URL("./maa-wakeup.py",import.meta.url)),path.dirname(entry),"auto","auto","",dir],{windowsHide:true,timeout:4*3600000,env:{...process.env,RIIC_BUTLER_DATA_DIR:appDataDir()}});
+      if(step.action==="ReadSanity"){j.image=await readFile(path.join(dir,"screen.png"));const [value,max]=JSON.parse(await readFile(path.join(dir,"sanity.json"),"utf8"));const at=Date.now();j.sanity={current:value,max,at};if(j.role)try{recordSanity(j.role,value,max,at);}catch{}j.detail="博士！你现在的理智是 "+value+" / "+max+"。";updateLiveFrame({bytes:j.image,source:"maacore-job",activeTask:step.action,actionText:j.detail});}
+      if(step.action==="Capture"){j.image=await readFile(path.join(dir,"screen.png"));updateLiveFrame({bytes:j.image,source:"maacore-job",activeTask:"Capture",actionText:"已截取游戏画面"});}
       if(step.action==="RecruitCalc"){
         const data=JSON.parse(await readFile(path.join(dir,"recruit.json"),"utf8"));
         j.result=Buffer.from(JSON.stringify(data));
@@ -247,7 +271,7 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
         else if(coreType==="OperBox")j.detail="本次共识别 "+j.scans.OperBox.data.length+" 名干员："+j.scans.OperBox.data.map(op=>op.name).join("、");
         if(step.action==="DepotExport")j.exports[step.value]=depotExport(j.scans.Depot.data,step.value);
       }
-    }catch(e){throw Error(({2:"MAA 的模拟器地址或 ADB 未配置。",4:"MAA 未连上模拟器。",5:"MaaCore 返回任务失败。",6:"PC 游戏窗口未打开，请先开始唤醒。",7:"无法绑定 PC 游戏窗口。",9:"Windows 未授予 PC 端后台操作权限。",11:"任务已停止。",16:"博士，没看清主页终端卡片上的理智。请回到游戏主页再查一次。",18:"游戏内导航未能确认已返回主页，请检查游戏窗口。",17:"本机缺少理智识别依赖 rapidocr_onnxruntime。",12:"游戏菜单连续 8 次未切换，已停止点击。请检查当前游戏界面后重试。"}[e.code])||"MaaCore 执行失败，请检查游戏及连接配置。");}
+    }catch(e){throw Error(({2:"MAA 的模拟器地址或 ADB 未配置。",4:"MAA 未连上模拟器。",5:"MaaCore 返回任务失败。",6:"PC 游戏窗口未打开，请先开始唤醒。",7:"无法绑定 PC 游戏窗口。",9:"Windows 未授予 PC 端后台操作权限。",11:"任务已停止。",16:"博士，没看清主页终端卡片上的理智。请回到游戏主页再查一次。",18:"游戏内导航未能确认已返回主页，请检查游戏窗口。",17:"本机缺少理智识别依赖 rapidocr_onnxruntime。",19:"未检测到可用的 Python 3（可安装 Python 或在 .env 设置 RIIC_PYTHON）。",12:"游戏菜单连续 8 次未切换，已停止点击。请检查当前游戏界面后重试。"}[e.code])||"MaaCore 执行失败，请检查游戏及连接配置。");}
     finally{
       if(coreType==="Fight"){
         const rows=await readFile(path.join(dir,"fight-results.json"),"utf8").then(JSON.parse).catch(()=>[]);
@@ -315,6 +339,10 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
       }
       if(j.readAnswers.length)j.text+="\n"+j.readAnswers.join("\n");
       running=null;
+      updateActionTelemetry({activeTask:"",actionText:j.status==="done"?j.text:"",rect:null});
+      if(j.status==="done"&&j.plan.steps.some(s=>["Fight","FarmMaterial","Copilot","Depot","OperBox","Infrast","Recruit","Roguelike","Reclamation","OperProgress"].includes(s.action))){
+        void recordEpisodeMemory(j.role,j.text,j.plan.steps.map(s=>s.action)).catch(()=>{});
+      }
       try{recordAction(j.id,j.status);}
       catch{j.text+="\n本机执行记录未能保存，请核对游戏状态，避免重复执行。";}
     }
@@ -361,6 +389,7 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
     async stop(id){const j=jobs.get(id);if(!j)throw Error("任务已过期。");if(j.status==="ready"){j.status="stopped";j.text="已取消。";}else if(j===running){
       if(j.remote){bridge.cancel(j.remote);}
       j.cancelled=true;if(j.dir)await writeFile(path.join(j.dir,"stop"),"").catch(()=>{});
-    }return state(j);}
+    }return state(j);},
+    async stopActive(){return running?this.stop(running.id):null;}
   };
 }

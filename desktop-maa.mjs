@@ -5,11 +5,13 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { shortcutFolders } from "./windows-folders.mjs";
 import path from "node:path";
+import { appDataDir } from "./runtime-paths.mjs";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 
 const defaultEntry=path.join(process.env.PUBLIC||"C:\\Users\\Public","Desktop","MAA.lnk");
-const configFile=path.join(process.env.LOCALAPPDATA||homedir(),"RIIC-Butler","maa.json");
+const configFile=path.join(appDataDir(),"maa.json");
+function resolveCfg(file){return file===configFile?path.join(appDataDir(),"maa.json"):file;}
 const executableNames=new Set(["maa.exe","maaassistantarknights.exe"]);
 const skipDirectories=new Set(["node_modules",".git","windowsapps"]);
 const maaShortcut=/^maa(?:assistantarknights)?(?:\.exe)?(?:[ -]?v?\d+(?:\.\d+)*)?(?:\s*-\s*(?:快捷方式|shortcut))?\.lnk$/i;
@@ -94,13 +96,14 @@ export async function checkedMaaEntry(entry){
 }
 
 export async function readMaaEntry(file=configFile){
-  try{return JSON.parse((await readFile(file,"utf8")).replace(/^\uFEFF/,"")).entry;}
+  const target=resolveCfg(file);
+  try{return JSON.parse((await readFile(target,"utf8")).replace(/^\uFEFF/,"")).entry;}
   catch(error){
     if(error.code==="ENOENT")return file===configFile?(process.env.RIIC_MAA_ENTRY||defaultEntry):null;
     throw error;
   }
 }
-export async function saveMaaEntry(entry,file=configFile){await checkedMaaEntry(entry);await mkdir(path.dirname(file),{recursive:true});const temp=file+"."+randomUUID();try{await writeFile(temp,JSON.stringify({entry}),"utf8");await rename(temp,file);}finally{await rm(temp,{force:true});}}
+export async function saveMaaEntry(entry,file=configFile){const target=resolveCfg(file);await checkedMaaEntry(entry);await mkdir(path.dirname(target),{recursive:true});const temp=target+"."+randomUUID();try{await writeFile(temp,JSON.stringify({entry}),"utf8");await rename(temp,target);}finally{await rm(temp,{force:true});}}
 
 export async function pickMaaEntry(find=findMaaEntry, pick=manualMaaEntry){
   return await find() || await pick();

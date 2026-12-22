@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LibSQLStore } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
+import { appDataDir } from "./runtime-paths.mjs";
 
 const WORKING_MEMORY_TEMPLATE = `# 博士个人备忘录 (Working Memory)
 - **当前主玩区服/客户端**:
@@ -16,7 +16,7 @@ const WORKING_MEMORY_TEMPLATE = `# 博士个人备忘录 (Working Memory)
 const stores = new Map();
 
 function dbFilePath() {
-  const dir = path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler");
+  const dir = appDataDir();
   mkdirSync(dir, { recursive: true });
   return path.join(dir, "memory.db");
 }

@@ -1,16 +1,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { canonicalMaterialName } from "./inventory.mjs";
+import { appDataDir } from "./runtime-paths.mjs";
 
 const PENGUIN_BASE = "https://penguin-stats.io/PenguinStats/api/v2";
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const memoryCache = new Map();
 
 function cacheFilePath() {
-  const root = path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "cache");
+  const root = path.join(appDataDir(), "cache");
   return path.join(root, "penguin-cn.json");
 }
 

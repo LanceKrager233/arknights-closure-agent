@@ -88,7 +88,8 @@ def wake(root, check_only, client, profile, game="", job=None):
         if not pc:
             return 4
     resource = root / "resource/global" / client
-    logs = Path(os.environ["LOCALAPPDATA"]) / "RIIC-Butler/maa"
+    data_dir = Path(os.environ.get("RIIC_BUTLER_DATA_DIR") or (Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "RIIC-Butler"))
+    logs = data_dir / "maa"
     logs.mkdir(parents=True, exist_ok=True)
     if not Asst.load(root, resource if resource.is_dir() else None, logs):
         return 3
@@ -142,10 +143,34 @@ def wake(root, check_only, client, profile, game="", job=None):
     repeated_menu = 0
     last_menu = None
 
+    def write_live_state(action_text="", task_name="", rect=None):
+        if not job:
+            return
+        payload = {"task": task_name or request["type"], "actionText": action_text, "rect": rect, "ts": int(time.time() * 1000)}
+        tmp = job / "live.json.tmp"
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
+        os.replace(tmp, job / "live.json")
+
+    def extract_rect(details_obj):
+        if not isinstance(details_obj, dict):
+            return None
+        for key in ("rect", "box", "roi"):
+            val = details_obj.get(key)
+            if isinstance(val, list) and len(val) == 4 and all(isinstance(x, (int, float)) for x in val):
+                return [round(float(x)) for x in val]
+        return None
+
     @Asst.CallBackType
     def callback(message, details, _):
         nonlocal completed, failed, observation, recruit_rows, repeated_menu, last_menu
         if job:
+            if message == Message.SubTaskStart.value:
+                event = json.loads(details)
+                step = event.get("details", {})
+                task_name = step.get("task", "") or (event.get("first") or [""])[0]
+                rect = extract_rect(step)
+                if task_name:
+                    write_live_state(f"正在执行：{task_name}", task_name, rect)
             if request["type"] in {"Depot", "OperBox"} and message == Message.SubTaskStart.value:
                 event = json.loads(details)
                 step = event.get("details", {})
@@ -170,6 +195,11 @@ def wake(root, check_only, client, profile, game="", job=None):
                     settlements.append({"stage":payload.get("stage", {}).get("stageCode"),
                                         "drops":payload.get("drops", [])})
                     (job/"fight-results.json").write_text(json.dumps(settlements),encoding="utf8")
+            if message == Message.SubTaskExtraInfo.value:
+                event = json.loads(details)
+                rect = extract_rect(event.get("details"))
+                if rect:
+                    write_live_state(f"识别命中：{event.get('what', '')}", event.get("what", ""), rect)
             if message == Message.TaskChainCompleted.value:
                 completed = True
             elif message == Message.TaskChainError.value:
@@ -298,6 +328,10 @@ def wake(root, check_only, client, profile, game="", job=None):
                 return 5
         if not core.start():
             return 5
+        snap_fn = getattr(Asst._Asst__lib, "AsstAsyncScreencap", None)
+        if snap_fn:
+            snap_fn.argtypes = [ctypes.c_void_p, ctypes.c_uint8]
+        last_frame_at = 0.0
         while core.running():
             if repeated_menu >= 8:
                 core.stop()
@@ -305,6 +339,18 @@ def wake(root, check_only, client, profile, game="", job=None):
             if (job / "stop").exists():
                 core.stop()
                 return 11
+            now = time.monotonic()
+            if snap_fn and now - last_frame_at >= 1.2:
+                last_frame_at = now
+                try:
+                    snap_fn(core._Asst__ptr, 1)
+                    raw_img = core.get_image(16 * 1024 * 1024)
+                    if raw_img:
+                        img_tmp = job / "live.png.tmp"
+                        img_tmp.write_bytes(raw_img)
+                        os.replace(img_tmp, job / "live.png")
+                except Exception:
+                    pass
             time.sleep(0.25)
         if request.get("recruitCalc"):
             if recruit_rows is None:

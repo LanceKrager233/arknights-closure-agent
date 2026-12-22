@@ -9,8 +9,13 @@ import { roles, localFacts, listGoals } from "./player-store.mjs";
 import { projectSearchTool } from "./project-search.mjs";
 import { recruitCalcTool } from "./recruit-calc.mjs";
 import { estimateSanity, scheduleReminderTool } from "./scheduler.mjs";
+import { forgetMemoryTool, recallMemoryTool, rememberFactTool } from "./long-term-memory.mjs";
+import { captureScreenTool, inspectMaaConfigTool, planDailyRoutineTool, prepareCopilotTool } from "./maa-engine.mjs";
+import { loadDotEnv } from "./runtime-paths.mjs";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+
+loadDotEnv();
 
 const listRolesTool = createTool({
   id: "list_doctor_profiles",
@@ -53,6 +58,13 @@ const server = new MCPServer({
     search_project: projectSearchTool(),
     describe_maa_task: describeTaskTool,
     prepare_maa_tasks: planTool,
+    inspect_maa_config: inspectMaaConfigTool,
+    prepare_maa_copilot_run: prepareCopilotTool(null),
+    plan_maa_daily_routine: planDailyRoutineTool(null),
+    capture_and_read_screen: captureScreenTool,
+    remember_fact: rememberFactTool(null),
+    recall_long_term_memory: recallMemoryTool(null),
+    forget_memory: forgetMemoryTool(null),
     list_doctor_profiles: listRolesTool,
     query_saved_profile: queryFactsTool,
     manage_schedules: scheduleReminderTool(null),

@@ -66,6 +66,27 @@ import {
   toggleSchedule,
   validateCron,
 } from "./scheduler.mjs";
+import { loadDotEnv } from "./runtime-paths.mjs";
+import { autoDiscoverSetup, getSetupStatus } from "./setup-wizard.mjs";
+import {
+  captureLiveScreen,
+  getLatestFrameBytes,
+  getScreenTelemetry,
+  setMonitorMode,
+  stopScreenMonitor,
+  updateLiveFrame,
+} from "./screen-monitor.mjs";
+import {
+  exportMemoryBundle,
+  forgetMemory,
+  importMemoryBundle,
+  listMemories,
+  recallMemories,
+  rememberFact,
+} from "./long-term-memory.mjs";
+import { inspectMaaConfig } from "./maa-engine.mjs";
+
+loadDotEnv();
 
 import skills from "./data/building-skill-catalog.json" with { type: "json" };
 import operators from "./data/operator-catalog.json" with { type: "json" };
@@ -331,6 +352,10 @@ for (const endpoint of ["/maa/poll", "/maa/report", "/maa/queue", "/maa/connect"
             ? maaBridge.report(data)
             : maaBridge.enqueue(data);
       if (endpoint === "/maa/poll" && maaBridge.state().online) maaConnected();
+      if (endpoint === "/maa/report" && data?.status === "SUCCESS") {
+        const snap = maaBridge.image();
+        if (snap) updateLiveFrame({ bytes: snap, source: "maa-bridge", actionText: "MAA 远程回传截图" });
+      }
       return jsonRes(c, 200, result ?? {});
     } catch (error) {
       return jsonRes(c, 400, { error: error.message });
@@ -580,6 +605,107 @@ app.post("/recruit/calc", originJsonGuard, limitBytes(4096, "请求过长。"), 
   if (error) return fail(c, 400, error);
   const res = calculateRecruitTags(data.tags);
   return jsonRes(c, 200, { ...res, text: formatRecruitReply(res) });
+});
+
+// Setup & Portability endpoints
+app.get("/setup", async (c) => {
+  try {
+    return jsonRes(c, 200, await getSetupStatus());
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+app.post("/setup/discover", originJsonGuard, async (c) => {
+  try {
+    return jsonRes(c, 200, await autoDiscoverSetup());
+  } catch (e) {
+    return fail(c, 500, e.message);
+  }
+});
+
+// Embedded MAA Config & Emergency Stop
+app.get("/maa/config", async (c) => jsonRes(c, 200, await inspectMaaConfig()));
+
+app.post("/maa/stop-active", originJsonGuard, async (c) => {
+  const stoppedLocal = await chatRunner.stopActive();
+  for (const job of maaBridge.state().jobs || []) {
+    if (["等待领取", "已下发"].includes(job.status)) maaBridge.cancel(job.id);
+  }
+  return jsonRes(c, 200, { ok: true, stoppedLocal });
+});
+
+// Live Screen Monitor & Visual Control PiP endpoints
+app.get("/screen/telemetry", (c) => jsonRes(c, 200, getScreenTelemetry()));
+
+app.get("/screen/frame", (c) => {
+  const bytes = getLatestFrameBytes() || maaBridge.image();
+  return bytes ? textRes(c, 200, bytes, "image/png") : textRes(c, 404, "暂无游戏画面");
+});
+
+app.post("/screen/capture", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data } = await parseJsonObject(c);
+  const res = await captureLiveScreen({ withOcr: Boolean(data?.withOcr), fallbackBridgeImage: maaBridge.image() });
+  return jsonRes(c, 200, res);
+});
+
+app.post("/screen/monitor", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const { data } = await parseJsonObject(c);
+  const state = setMonitorMode({
+    enabled: Boolean(data?.enabled),
+    intervalMs: data?.intervalMs,
+    getBridgeImage: () => maaBridge.image(),
+  });
+  return jsonRes(c, 200, state);
+});
+
+// True Long-Term Memory (Archival + Hybrid Recall + Export/Import)
+app.get("/long-term-memory", (c) => {
+  const roleId = c.req.query("role") || null;
+  const category = c.req.query("category") || null;
+  const q = c.req.query("q")?.trim();
+  const memories = q
+    ? recallMemories(q, { roleId, category, limit: 30, touch: false })
+    : listMemories({ roleId, category, limit: 120 });
+  return jsonRes(c, 200, { memories });
+});
+
+app.post("/long-term-memory", originJsonGuard, limitBytes(32768, "内容过长。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    const saved = await rememberFact({
+      roleId: data.role || null,
+      category: data.category || "note",
+      content: data.content,
+      importance: data.importance ?? 3,
+      tags: Array.isArray(data.tags) ? data.tags : [],
+      source: "user",
+    });
+    return jsonRes(c, 200, saved);
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.get("/long-term-memory/export", async (c) => {
+  const roleId = c.req.query("role") || null;
+  return jsonRes(c, 200, await exportMemoryBundle(roleId));
+});
+
+app.post("/long-term-memory/import", originJsonGuard, limitBytes(1024 * 1024, "导入文件过大。"), async (c) => {
+  const { data, error } = await parseJsonObject(c);
+  if (error) return fail(c, 400, error);
+  try {
+    return jsonRes(c, 200, await importMemoryBundle(data.bundle || data, data.role || null));
+  } catch (e) {
+    return fail(c, 400, e.message);
+  }
+});
+
+app.delete("/long-term-memory/:id", originJsonGuard, async (c) => {
+  const roleId = c.req.query("role") || null;
+  return jsonRes(c, 200, await forgetMemory({ id: c.req.param("id"), roleId }));
 });
 
 app.get("/events", (c) =>
@@ -908,6 +1034,10 @@ app.post("/chat", originJsonGuard, limitBytes(160 * 1024, "请求过长，请缩
         roleId,
         threadId: data.threadId || null,
         markdown: Boolean(data.markdown),
+        stopMaaTask: async () => {
+          const stoppedLocal = await chatRunner.stopActive();
+          return { ok: true, stoppedLocal };
+        },
         abortSignal: signal,
       });
       const finalPayload = finalizeModelReply(reply, data, roleId, answerInventory);
@@ -961,6 +1091,10 @@ app.post("/chat/stream", originJsonGuard, limitBytes(160 * 1024, "请求过长�
         roleId,
         threadId: data.threadId || "main",
         markdown: true,
+        stopMaaTask: async () => {
+          const stoppedLocal = await chatRunner.stopActive();
+          return { ok: true, stoppedLocal };
+        },
         abortSignal: signal,
         onEvent: (evt) => {
           stream.writeSSE({ event: evt.type, data: JSON.stringify(evt) }).catch(() => {});
@@ -1000,6 +1134,7 @@ const server = serve(
 );
 
 async function shutdown() {
+  stopScreenMonitor();
   stopScheduler();
   closePlayerStore();
   await Promise.allSettled([closeMemoryStores(), disconnectMcpHub()]);

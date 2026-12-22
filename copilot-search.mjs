@@ -1,15 +1,15 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { loadPenguinData, resolveStageId } from "./penguin-stats.mjs";
 import { snapshot } from "./player-store.mjs";
+import { appDataDir } from "./runtime-paths.mjs";
 
 const COPILOT_API = "https://prts.maa.plus";
 
 function copilotDir() {
-  return path.join(process.env.LOCALAPPDATA || homedir(), "RIIC-Butler", "copilots");
+  return path.join(appDataDir(), "copilots");
 }
 
 async function fetchCopilotJson(url, signal) {
