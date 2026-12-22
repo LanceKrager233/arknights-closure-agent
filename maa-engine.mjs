@@ -9,7 +9,7 @@ import { preparePlan } from "./maa-chat.mjs";
 import { listGoals } from "./player-store.mjs";
 import { resolveShortcutTarget } from "./runtime-paths.mjs";
 import { estimateSanity } from "./scheduler.mjs";
-import { captureLiveScreen } from "./screen-monitor.mjs";
+import { captureLiveScreen, focusLiveGame } from "./screen-monitor.mjs";
 
 export async function inspectMaaConfig() {
   const entry = await findMaaEntry().catch(() => null);
@@ -123,6 +123,13 @@ export const captureScreenTool = createTool({
     withOcr: z.boolean().optional().describe("是否运行 OCR 提取文字坐标，默认 true"),
   }),
   execute: async ({ withOcr = true }) => captureLiveScreen({ withOcr }),
+});
+
+export const focusGameTool = createTool({
+  id: "focus_arknights_window",
+  description: "将已经打开但被遮挡或最小化的明日方舟 PC 客户端窗口立即切到前台，并刷新实时画面小窗截图。仅在用户要求切前台、显示/前置已开启的游戏窗口时使用。",
+  inputSchema: z.object({}),
+  execute: async () => focusLiveGame(),
 });
 
 export function stopMaaTaskTool(stopper) {

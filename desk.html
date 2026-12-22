@@ -212,7 +212,7 @@ function renderMarkdownInto(target,text){
     if(!tools)return;
     const html=tools.marked.parse(String(text||""),{gfm:true,breaks:true});
     target.innerHTML=tools.purify.sanitize(html,{USE_PROFILES:{html:true},FORBID_TAGS:["style","iframe","object","embed","form"]});
-    for(const a of target.querySelectorAll("a")){a.target="_blank";a.rel="noopener noreferrer";}
+    for(const a of target.querySelectorAll("a")){a.target="_blank";a.rel="noopener noreferrer";}window.closureDecorateMarkdown?.(target);
   };
   if(mdTools)apply(mdTools);else mdReady.then(t=>apply(t));
 }
@@ -325,7 +325,7 @@ function renderMessage({name,text,user,tools,statuses,operators,exportFiles,rece
     const trace=document.createElement("div");trace.className="trace";
     trace.textContent="调用工具："+tools.join("、")+(statuses.length?" · 回执："+statuses.join("、"):"");block.append(trace);
   }
-  return block;
+  window.closureDecorateMessage?.(block,{name,text,user,operators,receipt});return block;
 }
 const actionLabels={gacha:"打开抽卡分析",gacha_details:"查看抽卡明细",search_kb:"搜索知识库",choose_skill:"选择干员",choose_wake:"选择唤醒配置",choose_game_client:"选择游戏客户端",maa_workbench:"打开 MAA 工作台"};
 async function openChatAction(action,task){
@@ -487,7 +487,7 @@ async function send(message,wake,fromComposer=false){
         wakeText.textContent="正在发送停止唤醒指令… ";
         await fetch("/maa/stop-active",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).catch(()=>{});
       };
-      wakeBanner.append(wakeText,wakeStopBtn);
+      wakeBanner.append(wakeText,wakeStopBtn);window.closureDecorateWakeBanner?.(wakeBanner);
       window.closureWakeProgress=(txt)=>{if(txt){wakeText.textContent="⏳ "+txt+" ";if(chat===active&&log.scrollHeight-log.scrollTop-log.clientHeight<160)log.scrollTop=log.scrollHeight;}};
       if(chat===active){log.append(wakeBanner);log.scrollTop=log.scrollHeight;}
     }

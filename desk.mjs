@@ -937,6 +937,22 @@ async function prepareChatTurn(data) {
         return { local: { source: "企鹅物流统计 v2", text: "企鹅物流查询失败：" + e.message } };
       }
     }
+    const prepareCopilotMatch = /^(?:准备|运行|执行)\s*(?:抄?作业|copilot)\s*#?(\d+)$/i.exec(data.message.trim());
+    if (prepareCopilotMatch) {
+      try {
+        const downloaded = await downloadCopilotJson(Number(prepareCopilotMatch[1]), {});
+        return {
+          local: proposal(
+            {
+              steps: [{ action: "Copilot", copilotId: downloaded.id, optionsJson: JSON.stringify({ formation: true }) }],
+            },
+            roleId,
+          ),
+        };
+      } catch (e) {
+        return { local: { source: "PRTS Copilot", text: "准备作业失败：" + e.message } };
+      }
+    }
     const copilotMatch =
       /^(?:搜|找|查)?(?:抄?作业|copilot)[：:\s]*(.+)$/i.exec(data.message) ||
       /^([A-Za-z0-9-]+)\s*(?:的)?(?:MAA)?(?:抄?作业|攻略)$/i.exec(data.message);
@@ -960,6 +976,20 @@ async function prepareChatTurn(data) {
   }
 
   if (game === "arknights") {
+    const focusCmd = data.message.trim().normalize("NFKC").replace(/\s+/g, "").replace(/[？?！!。]+$/, "");
+    if (/^(?:请|帮我|请帮我|麻烦)?(?:把|将)?(?:明日方舟|游戏|游戏窗口|这项目)?(?:切换?到?|放到?|置于?|移到?)(?:前台|前面|最前面|最前|显示)|^切前台$|^置前游戏$/.test(focusCmd)) {
+      const res = await focusLiveGame();
+      return {
+        local: {
+          source: "游戏窗口控制",
+          text: res.ok
+            ? (res.focused ? "博士，已将明日方舟游戏窗口切到前台，并同步刷新了小窗画面。" : "博士，已尝试前置明日方舟窗口并刷新画面。")
+            : `切前台失败：${res.error || "请先打开明日方舟 PC 客户端。"}`,
+          tools: ["focus_arknights_window"],
+          toolResults: [{ tool: "focus_arknights_window", result: res }],
+        },
+      };
+    }
     if (asksGameStatus(data.message)) {
       const result = await inspectGame();
       return {

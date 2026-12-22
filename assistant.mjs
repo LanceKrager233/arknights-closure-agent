@@ -34,7 +34,7 @@ import {
   rememberFactTool,
 } from "./long-term-memory.mjs";
 import {
-  captureScreenTool,
+  captureScreenTool, focusGameTool,
   inspectMaaConfigTool,
   planDailyRoutineTool,
   prepareCopilotTool,
@@ -115,9 +115,10 @@ export function isExplicitMumuOnlyLaunch(message){
 export function isExplicitMaaLaunch(message){return /^(?:请|帮我|请帮我)?(?:打开|启动)(?:一下)?\s*MAA[吧呀。！!\s]*$/i.test(message.trim());}
 
 export function groundedActionReply(toolResults){
-  const item=[...toolResults].reverse().find(value=>["inspect_game_status","open_arknights","open_mumu","open_mumu_arknights","open_maa"].includes(value.tool));
+  const item=[...toolResults].reverse().find(value=>["inspect_game_status","focus_arknights_window","open_arknights","open_mumu","open_mumu_arknights","open_maa"].includes(value.tool));
   if(!item)return null;const status=item.result?.status;
   if(item.tool==="inspect_game_status")return item.result?.text;
+  if(item.tool==="focus_arknights_window")return item.result?.ok?(item.result.focused?"博士，已将明日方舟窗口切到前台并同步更新了实时画面。":"博士，已刷新明日方舟窗口显示并更新画面。"):(item.result?.error||"切前台失败，请确认明日方舟 PC 客户端正在运行。");
   if(item.tool==="open_arknights")return status==="needs_client_choice"?"博士，请先选择明日方舟官方 PC 端或模拟器。":status==="launch_requested"?"博士，已发送明日方舟启动请求。":null;
   if(item.tool==="open_mumu")return status==="running"?"博士，看到 MuMu 模拟器已经启动啦。":status==="already_running"?"博士，看到 MuMu 模拟器已经在运行啦。":status==="needs_mumu_entry"?"博士，我没找到 MuMu 模拟器入口。":"博士，已发送 MuMu 模拟器启动请求；暂时还没检测到主进程。";
   if(item.tool==="open_mumu_arknights")return status==="needs_mumu_entry"?"博士，我没找到 MuMu 的明日方舟入口。":"博士，已请求通过 MuMu 模拟器启动明日方舟。";
@@ -159,7 +160,7 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
         ? "可使用清晰简洁的 GFM Markdown（标题、无序列表、代码段与表格）组织回复，勿输出冗余寒暄。"
         : "输出纯文本，不使用 ** 粗体 Markdown 标记。",
       "你具备跨会话长期记忆（Letta/MemGPT 模式）：遇到博士表达的持久偏好（如不吃药、不碎石、阵容喜好）、干员练度变化或计划时主动调用 remember_fact 记录；回顾早先刷图或历史安排时调用 recall_long_term_memory；过时信息调用 forget_memory。",
-      "需要查看当前游戏画面内容、按钮或弹窗时，调用 capture_and_read_screen 抓屏并用 OCR 识别文字（不会点击游戏，同时会刷新监控小窗）。需要检查本机 MAA 客户端与连接配置时调用 inspect_maa_config。",
+      "需要查看当前游戏画面内容、按钮或弹窗时，调用 capture_and_read_screen 抓屏并用 OCR 识别文字（不会点击游戏，同时会刷新监控小窗）。需要检查本机 MAA 客户端与连接配置时调用 inspect_maa_config。需要将已打开的明日方舟窗口切到前台时调用 focus_arknights_window，不重复启动新进程。",
       "需要为博士编排日常长草链条时优先使用 plan_maa_daily_routine；需要根据编号下载、核对干员库并一键生成自动抄作业计划时使用 prepare_maa_copilot_run。",
       "查询刷取材料的推荐关卡、掉率或单件期望理智时，优先调用 find_farming_stages（企鹅物流实时数据）；涉及自身库存或欠缺量时配合 query_depot。",
       "查询关卡自动战斗作业或 MAA 神秘代码时，调用 search_maa_copilot（PRTS Copilot），并优先推荐博士已持有全员干员的方案。",
@@ -202,6 +203,7 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
       prepare_maa_copilot_run: prepareCopilotTool(roleId),
       plan_maa_daily_routine: planDailyRoutineTool(roleId),
       capture_and_read_screen: captureScreenTool,
+      focus_arknights_window: focusGameTool,
       ...(stopMaaTask ? { stop_active_maa_task: stopMaaTaskTool(stopMaaTask) } : {}),
       search_maa_source: maaSourceTool,
       lookup_base_skills: lookupTool,

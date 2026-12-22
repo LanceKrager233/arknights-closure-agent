@@ -16,17 +16,25 @@ const sanityPill = el("sanity-pill");
 export async function refreshSanityPill() {
   if (!sanityPill) return;
   const { game, role } = getContext();
-  if (game !== "arknights" || !role) {
+  if (game !== "arknights") {
     sanityPill.hidden = true;
     return;
   }
+  if (!role) {
+    sanityPill.hidden = false;
+    sanityPill.dataset.unbound = "true";
+    sanityPill.textContent = "👤 未绑定角色";
+    sanityPill.title = "点击选择或添加明日方舟角色档案（同步理智、干员与仓库）";
+    return;
+  }
+  delete sanityPill.dataset.unbound;
   try {
     const r = await fetch(`/sanity?role=${encodeURIComponent(role)}`);
     if (!r.ok) return;
     const { estimate } = await r.json();
     if (!estimate) {
       sanityPill.hidden = false;
-      sanityPill.textContent = "理智 · 点击同步";
+      sanityPill.textContent = "⚡ 理智 · 点击同步";
       sanityPill.title = "点击让可露希尔查一次当前理智，之后按 6 分钟/点自动推算";
       return;
     }
@@ -37,7 +45,13 @@ export async function refreshSanityPill() {
 }
 
 if (sanityPill) {
-  sanityPill.onclick = () => window.closureApp?.send?.("现在还有多少理智");
+  sanityPill.onclick = () => {
+    if (sanityPill.dataset.unbound === "true") {
+      el("player-open")?.click();
+      return;
+    }
+    window.closureApp?.send?.("现在还有多少理智");
+  };
 }
 setInterval(refreshSanityPill, 60_000);
 window.addEventListener("closure:context-change", refreshSanityPill);
@@ -666,28 +680,53 @@ const setupDialog = el("setup-dialog");
 const setupSummary = el("setup-summary");
 const setupList = el("setup-list");
 
+function syncSetupBadge(s) {
+  const setupBtn = el("setup-open");
+  if (!setupBtn || !s) return;
+  let badge = setupBtn.querySelector(".setup-pill");
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "setup-pill";
+    setupBtn.append(badge);
+  }
+  const ready = Boolean(s.node?.ok && s.knowledge?.ok && s.maa?.found && s.game?.ok);
+  badge.className = `setup-pill ${ready ? "ok" : "warn"}`;
+  badge.textContent = ready ? "就绪" : "待配置";
+}
+
 function renderSetupStatus(s) {
   if (!setupSummary || !setupList || !s) return;
+  syncSetupBadge(s);
   setupSummary.textContent = `数据目录：${s.dataDir}${s.portableMode ? "（便携目录模式）" : ""}`;
   setupList.replaceChildren();
   const rows = [
-    ["Node.js 运行时", s.node?.ok, `${s.node?.version || ""} ${s.node?.ok ? "满足 >= 22.13" : "请升级至 Node 22.13+"}`],
-    ["本地知识库 (MiniSearch)", s.knowledge?.ok, `${s.knowledge?.docCount || 0} 篇文档（${s.knowledge?.bundled ? "仓库内置开箱即用" : s.knowledge?.root}）`],
-    ["公招词条库 (GameData)", s.recruitPool?.ok, `${s.recruitPool?.count || 0} 名可招募干员`],
-    ["大模型接口 (BYOK)", Boolean(s.model?.configured), s.model?.configured ? `${s.model.model}${s.model.source === "env" ? " (.env)" : " (DPAPI)"}` : "未配置（可继续使用纯本地指令模式）"],
-    ["Python + RapidOCR 引擎", Boolean(s.python?.available), s.python?.available ? `cv2:${s.python.cv2 ? "✓" : "✗"} rapidocr:${s.python.rapidocr ? "✓" : "✗"}` : "未检测到 Python 3（仅影响内嵌 MaaCore / OCR）"],
-    ["MAA 客户端与 MaaCore", Boolean(s.maa?.found), s.maa?.found ? `${s.maa.entry} (${s.maa.gui?.clientType || "未读到区服"} · ${s.maa.gui?.connectConfig || "未知连接"})` : "未配置（点下方一键扫描或侧栏手动指定）"],
-    ["明日方舟客户端", Boolean(s.game?.ok), [s.game?.official ? "官服✓" : "", s.game?.mumuArknights || s.game?.mumuPlayer ? "MuMu✓" : ""].filter(Boolean).join(" ") || "未检测到桌面快捷方式"],
+    ["Node.js 运行时", s.node?.ok, `${s.node?.version || ""} ${s.node?.ok ? "满足 >= 22.13" : "请升级至 Node 22.13+"}`, null],
+    ["本地知识库 (MiniSearch)", s.knowledge?.ok, `${s.knowledge?.docCount || 0} 篇文档（${s.knowledge?.bundled ? "仓库内置开箱即用" : s.knowledge?.root}）`, null],
+    ["公招词条库 (GameData)", s.recruitPool?.ok, `${s.recruitPool?.count || 0} 名可招募干员`, null],
+    ["大模型接口 (BYOK)", Boolean(s.model?.configured), s.model?.configured ? `${s.model.model}${s.model.source === "env" ? " (.env)" : " (DPAPI)"}` : "未配置（可继续使用纯本地指令模式）", ["配置模型", () => el("setup-model-btn")?.click()]],
+    ["Python + RapidOCR 引擎", Boolean(s.python?.available), s.python?.available ? `cv2:${s.python.cv2 ? "✓" : "✗"} rapidocr:${s.python.rapidocr ? "✓" : "✗"}` : "未检测到 Python 3（仅影响内嵌 MaaCore / OCR）", null],
+    ["MAA 客户端与 MaaCore", Boolean(s.maa?.found), s.maa?.found ? `${s.maa.entry} (${s.maa.gui?.clientType || "未读到区服"} · ${s.maa.gui?.connectConfig || "未知连接"})` : "未配置（点下方一键扫描或侧栏手动指定）", ["指定 MAA", () => { setupDialog?.close(); el("configure-maa")?.click(); }]],
+    ["明日方舟客户端", Boolean(s.game?.ok), [s.game?.official ? "官服✓" : "", s.game?.mumuArknights || s.game?.mumuPlayer ? "MuMu✓" : ""].filter(Boolean).join(" ") || "未检测到桌面快捷方式", ["选择游戏", () => { setupDialog?.close(); el("configure")?.click(); }]],
   ];
-  for (const [label, ok, detail] of rows) {
+  for (const [label, ok, detail, fixAction] of rows) {
     const row = document.createElement("div");
     row.className = "entry-line";
     const nameEl = document.createElement("span");
     nameEl.textContent = label;
+    const rightEl = document.createElement("span");
+    rightEl.className = "entry-actions";
     const statusEl = document.createElement("span");
     statusEl.className = ok ? "setup-ok" : "setup-warn";
     statusEl.textContent = `${ok ? "✅" : "⚠️"} ${detail}`;
-    row.append(nameEl, statusEl);
+    rightEl.append(statusEl);
+    if (!ok && fixAction) {
+      const fixBtn = document.createElement("button");
+      fixBtn.type = "button";
+      fixBtn.textContent = fixAction[0];
+      fixBtn.onclick = fixAction[1];
+      rightEl.append(fixBtn);
+    }
+    row.append(nameEl, rightEl);
     setupList.append(row);
   }
 }
@@ -911,11 +950,124 @@ export async function handleCopilotDownload(id, button) {
     const data = await r.json();
     if (!r.ok) throw Error(data.error || "下载失败");
     button.textContent = `已保存：${data.filePath.split(/[\\/]/).pop()}`;
+    showToast(`已保存作业 #${id} JSON`);
   } catch (e) {
     button.textContent = `${orig}（失败：${e.message}）`;
     button.disabled = false;
   }
 }
+
+export async function closureCopyText(text, button) {
+  const raw = String(text || "").trim();
+  if (!raw) return;
+  try {
+    await navigator.clipboard.writeText(raw);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = raw;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  if (button) {
+    const prev = button.textContent;
+    button.dataset.copied = "true";
+    button.textContent = "已复制 ✓";
+    setTimeout(() => {
+      button.textContent = prev;
+      delete button.dataset.copied;
+    }, 1500);
+  }
+  showToast("已复制到剪贴板");
+}
+
+window.closureDecorateMarkdown = (root) => {
+  if (!root) return;
+  for (const pre of root.querySelectorAll("pre")) {
+    if (pre.parentElement?.classList.contains("md-pre-wrap")) continue;
+    const wrap = document.createElement("div");
+    wrap.className = "md-pre-wrap";
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.append(pre);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "code-copy-btn";
+    btn.textContent = "复制代码";
+    btn.onclick = () => closureCopyText(pre.textContent || "", btn);
+    wrap.append(btn);
+  }
+};
+
+window.closureDecorateMessage = (block, msg) => {
+  if (!block || msg?.user) return;
+  const text = String(msg?.text || "").trim();
+  if (text && !block.querySelector(".msg-copy")) {
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "msg-copy";
+    copyBtn.textContent = "复制";
+    copyBtn.title = "复制整条回复";
+    copyBtn.onclick = () => closureCopyText(text, copyBtn);
+    block.append(copyBtn);
+  }
+  // Enhance existing copilot download bar with grouped horizontal rows
+  const copilotBtn = [...block.querySelectorAll("button.message-action")].find((b) =>
+    /^下载作业 #(\d+) JSON$/.test(b.textContent || ""),
+  );
+  if (copilotBtn && copilotBtn.parentElement && !copilotBtn.parentElement.dataset.enhanced) {
+    const oldBar = copilotBtn.parentElement;
+    const list = document.createElement("div");
+    list.className = "copilot-list";
+    list.dataset.enhanced = "true";
+    for (const dlBtn of [...oldBar.querySelectorAll("button.message-action")]) {
+      const m = /^下载作业 #(\d+) JSON$/.exec(dlBtn.textContent || "");
+      if (!m) continue;
+      const cid = m[1];
+      const row = document.createElement("div");
+      row.className = "copilot-row";
+      const tag = document.createElement("span");
+      tag.className = "copilot-tag";
+      tag.textContent = `#${cid}`;
+      const cp = document.createElement("button");
+      cp.type = "button";
+      cp.className = "message-action";
+      cp.textContent = "复制神秘代码";
+      cp.onclick = () => closureCopyText(`maa://copilot/${cid}`, cp);
+      dlBtn.textContent = "下载 JSON";
+      const run = document.createElement("button");
+      run.type = "button";
+      run.className = "message-action";
+      run.textContent = "准备执行";
+      run.onclick = () => window.closureApp?.send?.(`准备执行作业 #${cid}`);
+      row.append(tag, cp, dlBtn, run);
+      list.append(row);
+    }
+    if (list.children.length) oldBar.replaceWith(list);
+  }
+};
+
+window.closureDecorateWakeBanner = (banner) => {
+  if (!banner || banner.querySelector("[data-open-pip]")) return;
+  const pipBtn = document.createElement("button");
+  pipBtn.type = "button";
+  pipBtn.dataset.openPip = "1";
+  pipBtn.textContent = "📺 打开小窗";
+  pipBtn.onclick = () => {
+    if (pip && pip.hidden) el("monitor-toggle")?.click();
+  };
+  banner.append(pipBtn);
+};
+
+window.closureCopyText = closureCopyText;
 window.closureCopilotDownload = handleCopilotDownload;
 syncPipBodyClass();
 refreshSanityPill();
+fetch("/setup")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((s) => {
+    if (s) syncSetupBadge(s);
+  })
+  .catch(() => {});
