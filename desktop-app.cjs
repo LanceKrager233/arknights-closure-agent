@@ -4,7 +4,8 @@ const fs=require("node:fs/promises");
 const {spawn}=require("node:child_process");
 const {setTimeout:delay}=require("node:timers/promises");
 const site="https://riic.autos";
-const local="http://127.0.0.1:5238/";
+const port=app.isPackaged?"5248":"5238";
+const local="http://127.0.0.1:"+port+"/";
 const routes=require("./riic-pages.cjs");
 const {scheduleController}=require("./riic-schedule.cjs");
 const scheduleKey=require("node:crypto").randomUUID();
@@ -14,11 +15,11 @@ async function ensureServer(){
   for(let attempt=0;attempt<60;attempt++){
     const response=await fetch(local,{redirect:"manual",signal:AbortSignal.timeout(2000)}).catch(()=>null);
     if(response){
-      if(!server||!response.ok||await response.text()!==html)throw Error("5238 端口由其他服务占用。");
+      if(!server||!response.ok||await response.text()!==html)throw Error(port+" 端口由其他服务占用。");
       return;
     }
     if(!server){
-      server=spawn(process.env.npm_node_execpath||"node",["desk.mjs"],{cwd:__dirname,windowsHide:true,env:{...process.env,RIIC_BUTLER_PORT:"5238",RIIC_SCHEDULE_KEY:scheduleKey},stdio:"ignore"});
+      server=spawn(app.isPackaged?path.join(process.resourcesPath,"runtime","node.exe"):process.env.npm_node_execpath||"node",["desk.mjs"],{cwd:__dirname,windowsHide:true,env:{...process.env,RIIC_BUTLER_PORT:port,RIIC_SCHEDULE_KEY:scheduleKey},stdio:"ignore"});
       server.on("error",()=>{server.failed=true});
     }
     if(server.failed||server.exitCode!==null)break;

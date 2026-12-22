@@ -10,3 +10,4 @@ mcp.json
 copilots/
 __pycache__/
 *.pyc
+dist/
