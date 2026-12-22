@@ -1,0 +1,1 @@
+module.exports={"基建计算器":"/","手动排班":"/manual","练卡建议":"/training","账号体检":"/account-health","养成计算":"/training-plan","专精规划":"/mastery","公招计算":"/recruitment","技能Wiki":"/skills","网站助理":"/agent","森空岛同步":"/skland","抽卡分析":"/gacha","帮助":"/docs","设置":"/settings"};

@@ -378,14 +378,94 @@ function syncComposer(){
   document.querySelector("#delete-chat").disabled=chatBusy(active);
   active.removeButton.disabled=chatBusy(active);
 }
+function siteRequest(message){
+  if(!window.riicDesktop)return null;
+  const text=message.trim().replace(/^(?:请帮我|帮我|请)/,"").replace(/[！!。？?]+$/,"");
+  if(/^(?:网站当前页面|读取网站状态|看看网站当前页面|网站现在在哪一页|读取当前网页)$/.test(text))return {action:"read"};
+  const search=/^(?:在|去|用)?(?:RIIC(?:网站)?|网站|网页)?(?:的)?(技能\s*Wiki|技能图鉴|养成计算|材料库)\s*(?:里|中)?(?:查一下|搜一下|搜索|查询|查|搜)\s*(.{1,60})$/i.exec(text);
+  if(search)return {page:/技能/.test(search[1])?"技能Wiki":"养成计算",term:search[2].trim()};
+  const open=/^(?:打开|切到|进入|去|切换到)(?:RIIC(?:网站)?|网站|网页)?(?:的)?(基建计算器|手动排班|练卡建议|账号体检|养成计算|专精规划|公招计算|技能Wiki|网站助理|森空岛同步|抽卡分析|帮助|设置|RIIC|riic\.autos|网站)$/i.exec(text);
+  if(!open)return null;
+  return {page:/^(riic|riic\.autos|网站)$/i.test(open[1])?"基建计算器":/^技能wiki$/i.test(open[1])?"技能Wiki":open[1]};
+}
 async function send(message,wake,fromComposer=false){
   const chat=active;
   if(chat.pending||!message||(wake&&wakingChat))return;
+  const command=message.trim().replace(/[！!。]+$/,"");
+  const schedule=window.riicDesktop&&chat.game==="arknights"&&/^(?:请|请帮我|帮我|给我|麻烦帮我)?(?:自动|重新)?排(?:个|一下|一份)?班$/.test(command);
+  const confirmation=/^确认(?:换班|让MAA换班|第([1-9]\d*)班)$/i.exec(command.replace(/\s/g,""));
+  const selected=chat.riicPlan;
+  if(window.riicDesktop&&!selected&&/^确认(?:换班|让MAA换班|第[0-9]+班)$/i.test(command)){
+    add("可露希尔","没有待确认的 RIIC 班表。请先说「帮我排个班」。");return;
+  }
+  if(selected&&confirmation&&Number(confirmation[1]||1)>selected.total){
+    add("可露希尔","这份方案共有 "+selected.total+" 班，请重新选择。");return;
+  }
+  if(schedule||selected&&(confirmation||command==="取消")){
+    if(chat.job?.status==="running"||chat.job?.status==="ready"){
+      add("可露希尔","请先处理当前 MAA 任务。");return;
+    }
+    if(fromComposer){input.value="";chat.draft="";resizeInput();}
+    const action=schedule?"schedule":confirmation?"dispatch":"discard";
+    const role=chat.role;
+    selected?.actions?.remove();chat.riicPlan=null;
+    chat.pending=schedule?"正在后台求解排班，右侧网站可继续使用…":"正在核对方案…";
+    view(false);syncComposer();add("博士",message,true);
+    let reply;
+    try{
+      reply=await window.riicDesktop.run({action,thread:chat.id,role,token:selected?.token,shift:Number(confirmation?.[1]||1)-1});
+      if(typeof reply==="string")reply={text:reply};
+      if(reply.token&&role===chat.role)chat.riicPlan={token:reply.token,total:reply.total};
+      if(reply.job)chat.job=reply.job;
+    }catch{reply={text:"桌面连接中断，请核对当前游戏任务状态。"}}
+    finally{chat.pending="";chat.removeButton.disabled=false;if(active===chat)syncComposer();}
+    appendMessage(chat,{name:"可露希尔 · RIIC 排班",text:reply.text,user:false,tools:["riic_"+action],statuses:[],operators:[]});
+    if(chat===active&&chat.riicPlan){
+      const plan=chat.riicPlan;
+      const actions=document.createElement("div");
+      for(const [index,rooms] of (reply.details||[]).entries()){
+        const details=document.createElement("details"),title=document.createElement("summary");
+        title.textContent="查看第 "+(index+1)+" 班各房间干员";
+        details.append(title,document.createTextNode(rooms));actions.append(details);
+      }
+      for(let i=1;i<=plan.total+1;i++){
+        const button=document.createElement("button");
+        button.type="button";button.className="message-action";
+        button.textContent=i>plan.total?"取消":"确认第"+i+"班";
+        button.onclick=()=>{
+          if(chat!==active||chat.riicPlan!==plan||chat.pending)return;
+          actions.remove();send(button.textContent);
+        };
+        actions.append(button);
+      }
+      log.querySelector("article:last-of-type")?.append(actions);
+      plan.actions=actions;log.scrollTop=log.scrollHeight;
+    }
+    drawMonitor(chat);return;
+  }
+  if(selected&&/^(确认|开始|执行|确认执行)$/.test(command)){
+    add("可露希尔","请明确回复「确认换班」或「确认第2班」，也可以说「取消」。");return;
+  }
+  const request=chat.game==="arknights"&&siteRequest(message);
+  if(request){
+    if(fromComposer){input.value="";chat.draft="";resizeInput();}
+    chat.pending="正在操作 RIIC…";view(false);syncComposer();add("博士",message,true);
+    try{
+      const text=await window.riicDesktop.run(request);
+      chat.history.push({role:"user",content:message},{role:"assistant",content:text});
+      appendMessage(chat,{name:"可露希尔 · RIIC",text,user:false,tools:["riic_website"],statuses:[],operators:[]});
+    }catch{
+      appendMessage(chat,{name:"可露希尔 · RIIC",text:"网站连接中断，请重试。",user:false,tools:[],statuses:[],operators:[]});
+    }finally{
+      chat.pending="";chat.removeButton.disabled=false;if(active===chat)syncComposer();
+    }
+    return;
+  }
   if(chat.game!=="endfield" && !wake && /^(?:请|帮我|请帮我)?(?:MAA\s*)?开始唤醒[！!。]?$/i.test(message.trim())){
     if(wakingChat){add("可露希尔","唤醒正在进行中，可以继续发其他指令。");return;}
     chooseWake(fromComposer?{chat,text:input.value}:null);return;
   }
-  const body={message,mode,wake,game:chat.game,role:chat.role,threadId:chat.id,markdown:true,inventoryContext:chat.inventoryContext,chatJob:chat.job?.id};
+  const body={message,mode,wake,website:!!window.riicDesktop,game:chat.game,role:chat.role,threadId:chat.id,markdown:true,inventoryContext:chat.inventoryContext,chatJob:chat.job?.id};
   if(fromComposer){input.value="";chat.draft="";resizeInput();}
   // A wake receipt may arrive while an unrelated chat request is still in flight.
   if(wake)wakingChat=chat;
@@ -465,6 +545,12 @@ async function send(message,wake,fromComposer=false){
     }
     liveArticle?.remove();liveArticle=null;
     wakeBanner?.remove();wakeBanner=null;window.closureWakeProgress=null;
+    if(reply.website && window.riicDesktop){
+      if(active===chat){
+        reply.text=await window.riicDesktop.run(reply.website);
+      }else reply.text="已切换会话，网站操作已暂停。请回到本会话重新发送。";
+      reply.source="RIIC";
+    }
     if(reply.inventoryContext)chat.inventoryContext=reply.inventoryContext;
     if(Object.hasOwn(reply,"job")){chat.job=reply.job;if(!chat.job)drawMonitor(chat);}
     if(resOk&&!reply.action?.startsWith("gacha"))chat.history.push({role:"user",content:message},{role:"assistant",content:historyReply(reply.text,reply.rows)});
@@ -968,6 +1054,7 @@ restoreChats();
 restoreModel().catch(()=>{document.querySelector("#mode-label").title="读取模型设置失败，点击重新配置";});
 function workspaceContext(){return {game:active.game,role:active.role,busy:chatBusy(active)||active.job?.status==="running"};}
 function setRole(id){
+  if(active.role!==id)active.riicPlan=null;
   if(active.role===id)return;
   if(workspaceContext().busy)throw Error("请等待当前请求或任务结束，再切换角色。");
   active.inventoryContext=null;active.job=null;active.history.length=0;active.role=id;

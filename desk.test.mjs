@@ -113,6 +113,17 @@ test("desktop API in an isolated profile", {timeout:30000}, async t=>{
     assert.equal(cached.status,304);
     assert.equal((await fetch(origin+"/model-settings")).headers.get("cache-control"),"no-store");
   });
+  await t.test("explicit model-mode MAA commands prepare locally and remain cancellable",async()=>{
+    for(const endpoint of ["/chat","/chat/stream"]){
+      const response=await post(endpoint,{mode:"model",message:"刷一遍1-7"});
+      assert.equal(response.status,200);
+      const {job}=await response.json();
+      assert.equal(job.status,"ready");
+      assert.match(job.summary,/1-7/);
+      const cancelled=await post(endpoint,{mode:"model",message:"取消",chatJob:job.id});
+      assert.equal((await cancelled.json()).job.status,"stopped");
+    }
+  });
   await t.test("a pending plan cannot be reused by another account or after deletion",async()=>{
     const create=async uid=>(await (await post("/player",{action:"addRole",game:"arknights",server:"Official",uid})).json()).value.id;
     const role=await create("test-1"),other=await create("test-2");

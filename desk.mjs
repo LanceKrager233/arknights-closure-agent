@@ -626,6 +626,20 @@ app.post("/setup/discover", originJsonGuard, async (c) => {
 });
 
 // Embedded MAA Config & Emergency Stop
+app.post("/riic/dispatch",originJsonGuard,limitBytes(512*1024,"排班文件过大。"),async c=>{
+  if(!process.env.RIIC_SCHEDULE_KEY||c.req.header("x-riic-schedule")!==process.env.RIIC_SCHEDULE_KEY)
+    return fail(c,403,"请从桌面版确认排班。");
+  const {data,error}=await parseJsonObject(c);
+  if(error)return fail(c,400,error);
+  if(data.role!=null&&roleById(data.role)?.game!=="arknights")return fail(c,409,"角色已失效。");
+  try{
+    const {default:protocol}=await import("./riic-schedule.cjs");
+    const options=protocol.shiftOptions(data.document,data.index);
+    const job=chatRunner.runSchedule(data.document,options,data.role??null);
+    return jsonRes(c,200,{job,text:"已提交第 "+(data.index+1)+" 班给 MaaCore，正在等待游戏回执。"});
+  }catch(e){return fail(c,400,e.message)}
+});
+
 app.get("/maa/config", async (c) => jsonRes(c, 200, await inspectMaaConfig()));
 
 app.post("/maa/stop-active", originJsonGuard, async (c) => {
@@ -987,7 +1001,7 @@ async function prepareChatTurn(data) {
     if (["MAA 工作台", "MAA工作台"].includes(data.message)) {
       return { local: { source: "MAA 工作台", text: "已打开工作台。", action: "maa_workbench" } };
     }
-    const known = data.mode !== "model" && localPlan(data.message.replace(/^MAA\s*/i, ""));
+    const known = localPlan(data.message.replace(/^MAA\s*/i, ""));
     if (known) return { local: proposal(known, roleId) };
   }
 
@@ -1050,6 +1064,7 @@ app.post("/chat", originJsonGuard, limitBytes(160 * 1024, "请求过长，请缩
         roleId,
         threadId: data.threadId || null,
         markdown: Boolean(data.markdown),
+        website: data.website===true,
         stopMaaTask: async () => {
           const stoppedLocal = await chatRunner.stopActive();
           return { ok: true, stoppedLocal };
@@ -1107,6 +1122,7 @@ app.post("/chat/stream", originJsonGuard, limitBytes(160 * 1024, "请求过长�
         roleId,
         threadId: data.threadId || "main",
         markdown: true,
+        website: data.website===true,
         stopMaaTask: async () => {
           const stoppedLocal = await chatRunner.stopActive();
           return { ok: true, stoppedLocal };

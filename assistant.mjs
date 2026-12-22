@@ -1,3 +1,4 @@
+import riicPages from "./riic-pages.cjs";
 import aliases from "./data/material-aliases.json" with {type:"json"};
 import {cleanDisplayText, cleanMarkdownReply} from "./model-reply.mjs";
 import { localFacts } from "./player-store.mjs";
@@ -182,6 +183,16 @@ export function makeModelAssistant(model, launcher = gameTool(), allowLaunch = t
     ].join("\n"),
     tools: {
       ...extraTools,
+      ...(extra.website ? { riic_website:createTool({
+        id:"riic_website",
+        description:"博士明确要求操作内置 RIIC 网站时调用。open 打开页面，search 在技能Wiki搜索干员或在养成计算搜索素材，read 查看当前页面。只提交请求，桌面回执确认结果。不要用来代替游戏操作。",
+        inputSchema:z.object({request:z.discriminatedUnion("action",[
+          z.object({action:z.literal("open"),page:z.enum(Object.keys(riicPages))}),
+          z.object({action:z.literal("search"),page:z.enum(["技能Wiki","养成计算"]),term:z.string().trim().min(1).max(60)}),
+          z.object({action:z.literal("read")})
+        ])}),
+        execute:async ({request})=>({request})
+      }) } : {}),
       ...liveTools,
       ...(roleId ? { query_saved_profile: createTool({ id: "query_saved_profile", description: "从已选角色的本地记录查已保存的养成目标、历史快照或估算抽数。实时库存和干员请使用游戏查询工具。", inputSchema: z.object({ question: z.string() }), execute: async ({ question }) => ({ text: localFacts(roleId, question) || "没有对应的已保存记录。" }) }) } : {}),
       inspect_game_status: gameStatusTool,
@@ -218,13 +229,14 @@ function summarizeAgentOutput({ toolCalls, toolResults, rawText, modelId, fallba
     Array.isArray(item.result?.steps)
   )?.result;
   const queries = toolResults.filter((item) => Object.hasOwn(liveTools, item.tool) && item.result?.action).map((item) => item.result);
+  const website=toolResults.find(item=>item.tool==="riic_website")?.result?.request;
   const grounded = groundedActionReply(toolResults);
   const resultOperators = toolResults
     .flatMap((item) => item.result?.operators || [])
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
   const clean = markdown ? cleanMarkdownReply : cleanDisplayText;
   return {
-    ...(plan ? { plan } : queries.length ? { queries } : {}),
+    ...(plan ? { plan } : queries.length ? { queries } : website && !grounded ? {website} : {}),
     text: clean(grounded || rawText || "模型没有返回文字。"),
     source: `模型 · ${modelId ?? fallbackModelId}`,
     sources: toolResults
@@ -244,7 +256,7 @@ function summarizeAgentOutput({ toolCalls, toolResults, rawText, modelId, fallba
   };
 }
 
-export async function chatWithModel({ model, messages, roleId = null, threadId = null, markdown = false, includeMcp = Boolean(threadId), stopMaaTask = null, launcher = gameTool(), abortSignal }) {
+export async function chatWithModel({ model, messages, roleId = null, threadId = null, markdown = false, includeMcp = Boolean(threadId), website = false, stopMaaTask = null, launcher = gameTool(), abortSignal }) {
   const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
   let extraTools = {};
   if (includeMcp) {
@@ -270,7 +282,7 @@ export async function chatWithModel({ model, messages, roleId = null, threadId =
     mumuTool(),
     isExplicitMumuOnlyLaunch(latest),
     roleId,
-    { markdown, useMemory, extraTools, longTermContext, stopMaaTask }
+    { markdown, useMemory, extraTools, longTermContext, stopMaaTask, website }
   );
   const input = useMemory ? latest : messages;
   const execOpts = {
@@ -296,7 +308,7 @@ export async function chatWithModel({ model, messages, roleId = null, threadId =
   });
 }
 
-export async function streamWithModel({ model, messages, roleId = null, threadId = null, markdown = true, includeMcp = true, stopMaaTask = null, launcher = gameTool(), abortSignal, onEvent }) {
+export async function streamWithModel({ model, messages, roleId = null, threadId = null, markdown = true, includeMcp = true, website = false, stopMaaTask = null, launcher = gameTool(), abortSignal, onEvent }) {
   const latest = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
   let extraTools = {};
   if (includeMcp) {
@@ -322,7 +334,7 @@ export async function streamWithModel({ model, messages, roleId = null, threadId
     mumuTool(),
     isExplicitMumuOnlyLaunch(latest),
     roleId,
-    { markdown, useMemory, extraTools, longTermContext, stopMaaTask }
+    { markdown, useMemory, extraTools, longTermContext, stopMaaTask, website }
   );
   const input = useMemory ? latest : messages;
   const execOpts = {

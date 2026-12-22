@@ -430,7 +430,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
             if not job and wake_loop_aborted:
                 core.stop()
                 return 12
-            if wake_stop_file.exists() or (job and (job / "stop").exists()):
+            if ((job / "stop") if job else wake_stop_file).exists():
                 core.stop()
                 return 11
             now = time.monotonic()

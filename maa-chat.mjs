@@ -220,7 +220,7 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
     }
     const coreType=({InspectOperator:"OperBox",InspectMaterial:"Depot",CountOperators:"OperBox",FarmMaterial:"Fight",RecruitCalc:"Recruit",DepotExport:"Depot"})[step.action]||step.action;
     const params={...coreParams(step),...options(step)};
-    if((Object.hasOwn(fileTasks,step.action)&&!params.filename)||(step.action==="Infrast"&&params.mode===1000)){
+    if((Object.hasOwn(fileTasks,step.action)&&!params.filename)||(step.action==="Infrast"&&params.mode===10000&&!j.riicDocument)){
       const files=await chooseFile(step.action==="VideoRecognition",["Copilot","ParadoxCopilot"].includes(step.action));
       if(!files.length)throw Error("已取消选择文件。");
       if(files.length===1)params.filename=files[0];
@@ -245,6 +245,10 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
       }
     },750);
     try{
+      if(j.riicDocument){
+        params.filename=path.join(dir,"riic-schedule.json");
+        await writeFile(params.filename,JSON.stringify(j.riicDocument),"utf8");
+      }
       await writeFile(path.join(dir,"request.json"),JSON.stringify({type:coreType,params,sequence,recruitCalc:step.action==="RecruitCalc"}));
       if(j.cancelled)return;
       const py=await resolvePythonExecutable();
@@ -364,6 +368,14 @@ export function createChatRunner(bridge,port,runWake=wakeMaa){
         if(old)jobs.delete(old.id);
       }
       const j={id:randomUUID(),plan:validated,role,inventoryQuery,scans:{},exports:{},fightReceipts:[],readAnswers:[],status:"ready",text:"待执行"};jobs.set(j.id,j);return state(j);
+    },
+    runSchedule(document,options,role){
+      if(running||waking)throw Error("已有游戏任务正在执行。");
+      const job=this.propose({steps:[{action:"Infrast",optionsJson:JSON.stringify(options)}]},role);
+      const entry=jobs.get(job.id);
+      entry.riicDocument=document;
+      entry.plan.summary="RIIC 基建换班 · 第 "+(options.plan_index+1)+" 班";
+      return this.start(job.id);
     },
     start(id){
       const j=jobs.get(id);if(!j)throw Error("任务已过期，请重新描述。");
