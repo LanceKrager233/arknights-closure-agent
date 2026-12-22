@@ -169,8 +169,8 @@ dialog textarea{width:100%;padding:9px;border:1px solid #cdd2da;border-radius:8p
   <menu><button value="clear" type="button" id="model-clear">清除 Key</button><button value="local" type="button" id="use-local">使用本地模式</button><button value="cancel" type="button" id="model-cancel">取消</button><button value="model" type="submit">保存并启用</button></menu>
 </form></dialog>
 <dialog id="wake-settings"><h3>开始唤醒</h3>
-<label>客户端类型 <select id="wake-client"><option value="">请选择</option><option value="Official">官服</option><option value="Bilibili">B 服</option><option value="txwy">繁中服</option><option value="YoStarEN">国际服</option><option value="YoStarJP">日服</option><option value="YoStarKR">韩服</option></select></label>
-<label>连接配置 <select id="wake-connection" disabled><option value="">请先选择客户端类型</option><option value="PC">明日方舟 PC 端（社区维护）</option><option value="MuMuEmulator12">MuMu 模拟器 12</option></select></label>
+<label>客户端类型 <select id="wake-client"><option value="Official" selected>官服</option><option value="Bilibili">B 服</option><option value="txwy">繁中服</option><option value="YoStarEN">国际服</option><option value="YoStarJP">日服</option><option value="YoStarKR">韩服</option></select></label>
+<label>连接配置 <select id="wake-connection"><option value="">请选择连接配置</option><option value="PC">明日方舟 PC 端（社区维护）</option><option value="MuMuEmulator12">MuMu 模拟器 12</option></select></label>
 <menu><button id="wake-cancel">取消</button><button id="wake-confirm" disabled>开始唤醒</button></menu></dialog>
 <dialog id="skill-picker" aria-labelledby="skill-title"><header><div><small>罗德岛基建图鉴</small><h2 id="skill-title">博士，想看谁的基建技能？</h2></div><button type="button" aria-label="关闭" onclick="this.closest('dialog').close()">×</button></header><div class="catalog-filters"><input id="skill-search" type="search" aria-label="搜索干员或技能" placeholder="搜索干员名、外号、技能或效果"><select id="skill-room" aria-label="设施"></select><select id="skill-tag" aria-label="技能效果"></select></div><p id="skill-count" role="status"></p><div id="skill-results"></div></dialog>
 <dialog id="memory-dialog" aria-labelledby="memory-title"><div class="dialog-head"><h3 id="memory-title">个人与长期记忆 (Mastra + Letta 混合索引)</h3><button type="button" data-close aria-label="关闭">×</button></div><div class="dialog-body"><p id="memory-status" class="note"></p><div class="panel-actions"><button type="button" id="memory-export">导出迁移备份 JSON</button><button type="button" id="memory-import-btn">导入迁移备份</button><input type="file" id="memory-import-file" accept=".json" hidden></div><label for="memory-content">博士个人备忘录（Working Memory · 始终随对话生效）</label><textarea id="memory-content" rows="5"></textarea><menu><button type="button" id="memory-save">保存备忘录</button></menu><h4>长期记忆库 (跨会话偏好 / 练度 / 刷图战绩)</h4><div class="panel-actions"><input id="ltm-query" type="search" placeholder="检索长期记忆关键词，如：1-7、不碎石"><button type="button" id="ltm-search-btn">检索</button></div><form id="ltm-form" class="ltm-form"><select id="ltm-category"><option value="preference">偏好约束</option><option value="roster">干员练度</option><option value="strategy">打法攻略</option><option value="goal">养成规划</option><option value="note">随手备忘</option></select><select id="ltm-importance"><option value="5">5★ 核心</option><option value="4">4★ 重要</option><option value="3" selected>3★ 常规</option><option value="2">2★ 参考</option></select><input id="ltm-text" maxlength="400" placeholder="写入一条长期记忆（如：以后普通刷图都不吃理智药、不碎石）" required><menu><button type="submit">记住此条</button></menu></form><div id="ltm-list"></div><h4>已持久化对话线程</h4><div id="memory-threads"></div><menu><button type="button" data-close>关闭</button></menu></div></dialog>
@@ -180,7 +180,7 @@ dialog textarea{width:100%;padding:9px;border:1px solid #cdd2da;border-radius:8p
 <dialog id="schedule-dialog" aria-labelledby="schedule-title"><div class="dialog-head"><h3 id="schedule-title">定时提醒与自动化 (Croner)</h3><button type="button" data-close aria-label="关闭">×</button></div><div class="dialog-body"><p id="schedule-status" class="note"></p><div class="panel-actions"><button type="button" id="sch-preset-base">预设：早晚换班提醒</button><button type="button" id="sch-preset-penguin">预设：每日刷新企鹅物流</button></div><form id="schedule-form"><label for="sch-name">名称</label><input id="sch-name" required><label for="sch-cron">Cron 表达式（北京时间 5 段）</label><input id="sch-cron" value="0 8,20 * * *" required><label for="sch-kind">动作类型</label><select id="sch-kind"><option value="reminder">本机提醒通知</option><option value="refresh_penguin">刷新企鹅物流缓存</option></select><label for="sch-msg">提醒内容</label><input id="sch-msg" placeholder="到点发送的提醒消息"><menu><button type="submit">创建任务</button><button type="button" data-close>关闭</button></menu></form><h4>当前任务</h4><div id="schedule-list"></div></div></dialog>
 <script src="/catalog-ui.js"></script><script>
 const wakeSettings=document.querySelector("#wake-settings"), client=document.querySelector("#wake-client"), connection=document.querySelector("#wake-connection"), confirmWake=document.querySelector("#wake-confirm");
-client.onchange=()=>{connection.disabled=!client.value;connection.value="";connection.options[0].textContent=client.value?"请选择连接配置":"请先选择客户端类型";confirmWake.disabled=true;};
+client.onchange=()=>{connection.disabled=!client.value;if(!client.value)connection.value="";connection.options[0].textContent=client.value?"请选择连接配置":"请先选择客户端类型";confirmWake.disabled=!client.value||!connection.value;};
 connection.onchange=()=>{confirmWake.disabled=!connection.value;};
 document.querySelector("#wake-cancel").onclick=()=>wakeSettings.close();
 let wakeDraft=null;
@@ -188,7 +188,7 @@ confirmWake.onclick=()=>{
   const fromComposer=wakeDraft?.chat===active && wakeDraft.text===input.value;
   wakeSettings.close();
   if(compact.matches)setSidebar(false);
-  send("开始唤醒",{client:client.value,connection:connection.value},fromComposer);
+  try{localStorage.setItem("closure.wake.client",client.value);localStorage.setItem("closure.wake.connection",connection.value);}catch{}send("开始唤醒",{client:client.value,connection:connection.value},fromComposer);
   input.focus({preventScroll:true});
 };
 const log=document.querySelector("#log"),input=document.querySelector("#chat-input");
@@ -364,9 +364,9 @@ let wakingChat=null;
 function chatBusy(chat){return !!chat.pending||wakingChat===chat;}
 function chooseWake(draft=null){
   if(wakingChat)return;
-  wakeDraft=draft;client.value="";client.onchange();
+  wakeDraft=draft;let savedClient="Official",savedConn="";try{savedClient=localStorage.getItem("closure.wake.client")||"Official";savedConn=localStorage.getItem("closure.wake.connection")||"";}catch{}client.value=[...client.options].some(o=>o.value===savedClient)?savedClient:"Official";connection.value=[...connection.options].some(o=>o.value===savedConn)?savedConn:"";client.onchange();
   if(!wakeSettings.open)wakeSettings.showModal();
-  client.focus();
+  (connection.value?confirmWake:connection).focus();
 }
 function resizeInput(){
   input.style.height="auto";input.style.height=Math.min(input.scrollHeight,144)+"px";
