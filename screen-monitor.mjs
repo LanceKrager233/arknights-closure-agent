@@ -70,59 +70,83 @@ export function updateActionTelemetry(partial) {
   emitSchedulerEvent("screen", getScreenTelemetry());
 }
 
-export async function captureLiveScreen({ withOcr = false, fallbackBridgeImage = null } = {}) {
+async function resolveScreenRunner() {
   const py = await resolvePythonExecutable();
   const entry = await findMaaEntry().catch(() => null);
   if (!py || !entry) {
-    if (fallbackBridgeImage?.length) {
-      updateLiveFrame({ bytes: fallbackBridgeImage, source: "maa-bridge", actionText: "来自 MAA 远程截图" });
-      return { ok: true, ...getScreenTelemetry() };
-    }
-    const reason = !entry
+    const error = !entry
       ? "尚未找到 MAA 入口，请先在「本机设置 -> 选择 MAA 入口」中指定。"
       : "未检测到可用的 Python 3（可安装 Python 或配置 .env 中 RIIC_PYTHON）。";
-    latest.error = reason;
-    emitSchedulerEvent("screen", getScreenTelemetry());
-    return { ok: false, error: reason, ...getScreenTelemetry() };
+    return { error };
   }
-
   const exe = await resolveShortcutTarget(entry);
-  const root = path.dirname(exe);
+  const dataDir = appDataDir();
   const outPng = livePngPath();
   await mkdir(path.dirname(outPng), { recursive: true });
-  const args = [...py.prefixArgs, "-I", SCREEN_PY, root, outPng, `--data-dir=${appDataDir()}`, ...(withOcr ? ["--ocr"] : [])];
+  return { py, root: path.dirname(exe), dataDir, outPng };
+}
 
+async function invokeScreenScript(extraArgs, timeout, fallbackError, { preserveActive = false } = {}) {
+  const runner = await resolveScreenRunner();
+  if (runner.error) {
+    return { ok: false, status: 400, error: runner.error };
+  }
+  const { py, root, dataDir, outPng } = runner;
+  const args = [...py.prefixArgs, "-I", SCREEN_PY, root, outPng, `--data-dir=${dataDir}`, ...extraArgs];
   try {
-    const { stdout } = await execFileAsync(py.command, args, { windowsHide: true, timeout: 15000, env: { ...process.env, RIIC_BUTLER_DATA_DIR: appDataDir() } });
+    const { stdout } = await execFileAsync(py.command, args, {
+      windowsHide: true,
+      timeout,
+      env: { ...process.env, RIIC_BUTLER_DATA_DIR: dataDir },
+    });
     const result = JSON.parse(stdout.trim());
     if (!result.ok) {
-      latest.error = result.error || "抓屏失败";
+      latest.error = result.error || fallbackError;
       emitSchedulerEvent("screen", getScreenTelemetry());
-      return { ok: false, error: latest.error, ...getScreenTelemetry() };
+      return { ok: false, error: latest.error };
     }
-    const bytes = await readFile(outPng);
-    updateLiveFrame({
-      bytes,
-      source: "live-grab",
-      mode: result.mode || "",
-      actionText: withOcr ? `画面已刷新 · OCR 识别 ${result.ocrCount || 0} 处文字` : "实时抓屏正常",
-      ocr: result.ocr || [],
-    });
-    return { ok: true, ...getScreenTelemetry() };
+    return { ok: true, result, outPng };
   } catch (err) {
     let parsed = null;
     try {
       parsed = err.stdout ? JSON.parse(err.stdout.trim()) : null;
     } catch {}
-    const msg = parsed?.error || "实时画面抓取失败，请确认明日方舟窗口或模拟器正在运行。";
-    // Preserve active live stream frame/status when running an elevated MaaCore session
-    if (latest.activeTask && Date.now() - latest.ts < 5000 && latest.bytes?.length) {
-      return { ok: true, ...getScreenTelemetry() };
+    if (preserveActive && latest.activeTask && Date.now() - latest.ts < 5000 && latest.bytes?.length) {
+      return { ok: true, preserved: true };
     }
+    const msg = parsed?.error || fallbackError;
     latest.error = msg;
     emitSchedulerEvent("screen", getScreenTelemetry());
-    return { ok: false, error: msg, ...getScreenTelemetry() };
+    return { ok: false, error: msg };
   }
+}
+
+export async function captureLiveScreen({ withOcr = false, fallbackBridgeImage = null } = {}) {
+  const res = await invokeScreenScript(
+    withOcr ? ["--ocr"] : [],
+    15000,
+    "实时画面抓取失败，请确认明日方舟窗口或模拟器正在运行。",
+    { preserveActive: true },
+  );
+  if (!res.ok) {
+    if (res.status === 400 && fallbackBridgeImage?.length) {
+      updateLiveFrame({ bytes: fallbackBridgeImage, source: "maa-bridge", actionText: "来自 MAA 远程截图" });
+      return { ok: true, ...getScreenTelemetry() };
+    }
+    latest.error = res.error;
+    emitSchedulerEvent("screen", getScreenTelemetry());
+    return { ok: false, error: res.error, ...getScreenTelemetry() };
+  }
+  if (res.preserved) return { ok: true, ...getScreenTelemetry() };
+  const bytes = await readFile(res.outPng);
+  updateLiveFrame({
+    bytes,
+    source: "live-grab",
+    mode: res.result.mode || "",
+    actionText: withOcr ? `画面已刷新 · OCR 识别 ${res.result.ocrCount || 0} 处文字` : "实时抓屏正常",
+    ocr: res.result.ocr || [],
+  });
+  return { ok: true, ...getScreenTelemetry() };
 }
 
 export function setMonitorMode({ enabled, intervalMs = 2000, getBridgeImage = null } = {}) {
@@ -157,7 +181,7 @@ export function setMonitorMode({ enabled, intervalMs = 2000, getBridgeImage = nu
   return getScreenTelemetry();
 }
 
-export async function clickLiveScreen({ x, y, preferSeize = false } = {}) {
+export async function clickLiveScreen({ x, y, preferSeize = true } = {}) {
   const numX = Number(x);
   const numY = Number(y);
   if (!Number.isFinite(numX) || !Number.isFinite(numY) || numX < 0 || numX >= 1280 || numY < 0 || numY >= 720) {
@@ -199,64 +223,51 @@ export async function clickLiveScreen({ x, y, preferSeize = false } = {}) {
     return { ok: false, error: "当前任务忙，点击转发超时。", ...getScreenTelemetry() };
   }
 
-  const py = await resolvePythonExecutable();
-  const entry = await findMaaEntry().catch(() => null);
-  if (!py || !entry) {
-    const error = !entry
-      ? "尚未找到 MAA 入口，请先在「本机设置 -> 选择 MAA 入口」中指定。"
-      : "未检测到可用的 Python 3（可安装 Python 或配置 .env 中 RIIC_PYTHON）。";
-    latest.error = error;
-    emitSchedulerEvent("screen", getScreenTelemetry());
-    return { ok: false, status: 400, error, ...getScreenTelemetry() };
-  }
-
-  const exe = await resolveShortcutTarget(entry);
-  const root = path.dirname(exe);
-  const args = [
-    ...py.prefixArgs,
-    "-I",
-    SCREEN_PY,
-    root,
-    outPng,
-    `--data-dir=${dataDir}`,
-    `--parent-pid=${process.pid}`,
-    "--click",
-    String(cx),
-    String(cy),
-    ...(preferSeize ? ["--seize"] : []),
-  ];
-
-  try {
-    const { stdout } = await execFileAsync(py.command, args, {
-      windowsHide: true,
-      timeout: 20000,
-      env: { ...process.env, RIIC_BUTLER_DATA_DIR: dataDir },
-    });
-    const result = JSON.parse(stdout.trim());
-    if (!result.ok) {
-      latest.error = result.error || "小窗点击失败";
+  const res = await invokeScreenScript(
+    [`--parent-pid=${process.pid}`, "--click", String(cx), String(cy), ...(preferSeize ? ["--seize"] : [])],
+    20000,
+    "小窗点击失败，请确认明日方舟窗口或模拟器正在运行。",
+  );
+  if (!res.ok) {
+    if (res.status === 400) {
+      latest.error = res.error;
       emitSchedulerEvent("screen", getScreenTelemetry());
-      return { ok: false, error: latest.error, ...getScreenTelemetry() };
     }
-    const bytes = await readFile(outPng);
-    updateLiveFrame({
-      bytes,
-      source: "pip-click",
-      mode: result.mode || "",
-      actionText: `已点击 (${cx}, ${cy}) · ${result.method || "Click"}`,
-      rect: [Math.max(0, cx - 18), Math.max(0, cy - 18), 36, 36],
-    });
-    return { ok: true, clicked: [cx, cy], method: result.method || "", ...getScreenTelemetry() };
-  } catch (err) {
-    let parsed = null;
-    try {
-      parsed = err.stdout ? JSON.parse(err.stdout.trim()) : null;
-    } catch {}
-    const msg = parsed?.error || "小窗点击失败，请确认明日方舟窗口或模拟器正在运行。";
-    latest.error = msg;
-    emitSchedulerEvent("screen", getScreenTelemetry());
-    return { ok: false, error: msg, ...getScreenTelemetry() };
+    return { ...res, ...getScreenTelemetry() };
   }
+  const bytes = await readFile(res.outPng);
+  updateLiveFrame({
+    bytes,
+    source: "pip-click",
+    mode: res.result.mode || "",
+    actionText: `已点击 (${cx}, ${cy}) · ${res.result.method || "Click"}`,
+    rect: [Math.max(0, cx - 18), Math.max(0, cy - 18), 36, 36],
+  });
+  return { ok: true, clicked: [cx, cy], method: res.result.method || "", ...getScreenTelemetry() };
+}
+
+export async function focusLiveGame() {
+  const res = await invokeScreenScript(
+    [`--parent-pid=${process.pid}`, "--focus"],
+    20000,
+    "切前台失败，请确认明日方舟 PC 客户端已启动。",
+  );
+  if (!res.ok) {
+    if (res.status === 400) {
+      latest.error = res.error;
+      emitSchedulerEvent("screen", getScreenTelemetry());
+    }
+    return { ...res, ...getScreenTelemetry() };
+  }
+  const bytes = await readFile(res.outPng).catch(() => null);
+  updateLiveFrame({
+    bytes: bytes || undefined,
+    source: "focus",
+    mode: res.result.mode || "PC",
+    actionText: res.result.focused ? "已将明日方舟窗口置于前台" : "已刷新明日方舟窗口显示",
+    rect: null,
+  });
+  return { ok: true, focused: Boolean(res.result.focused), ...getScreenTelemetry() };
 }
 
 export function stopScreenMonitor() {

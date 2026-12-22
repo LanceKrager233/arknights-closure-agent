@@ -71,6 +71,7 @@ import { autoDiscoverSetup, getSetupStatus } from "./setup-wizard.mjs";
 import {
   captureLiveScreen,
   clickLiveScreen,
+  focusLiveGame,
   getLatestFrameBytes,
   getScreenTelemetry,
   setMonitorMode,
@@ -123,6 +124,7 @@ const files = new Map([
   ["/chat-context.mjs", ["text/javascript; charset=utf-8", new URL("./chat-context.mjs", import.meta.url)]],
   ["/workspace-ui.mjs", ["text/javascript; charset=utf-8", new URL("./workspace-ui.mjs", import.meta.url)]],
   ["/closure-enhancements.mjs", ["text/javascript; charset=utf-8", new URL("./closure-enhancements.mjs", import.meta.url)]],
+  ["/closure-theme.css", ["text/css; charset=utf-8", new URL("./closure-theme.css", import.meta.url)]],
   ["/vendor/marked.esm.js", ["text/javascript; charset=utf-8", new URL("./node_modules/marked/lib/marked.esm.js", import.meta.url)]],
   ["/vendor/purify.es.mjs", ["text/javascript; charset=utf-8", new URL("./node_modules/dompurify/dist/purify.es.mjs", import.meta.url)]],
   ...[
@@ -680,8 +682,13 @@ app.post("/screen/click", originJsonGuard, limitBytes(4096, "请求过长。"), 
   const res = await clickLiveScreen({
     x: data?.x,
     y: data?.y,
-    preferSeize: Boolean(data?.preferSeize),
+    preferSeize: data?.preferSeize ?? true,
   });
+  return jsonRes(c, res.status || (res.ok ? 200 : 400), res);
+});
+
+app.post("/screen/focus", originJsonGuard, limitBytes(4096, "请求过长。"), async (c) => {
+  const res = await focusLiveGame();
   return jsonRes(c, res.status || (res.ok ? 200 : 400), res);
 });
 

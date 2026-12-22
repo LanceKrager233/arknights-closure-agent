@@ -48,6 +48,7 @@ const pipHead = pip?.querySelector(".pip-head");
 const pipViewport = el("pip-viewport");
 const pipFrame = el("pip-frame");
 const pipReticle = el("pip-reticle");
+const pipCoords = el("pip-coords");
 const pipEmpty = el("pip-empty");
 const pipStatus = el("pip-status");
 const pipDot = el("pip-dot");
@@ -55,6 +56,19 @@ const pipAutoBtn = el("pip-auto");
 const pipOcrBox = el("pip-ocr-box");
 const pipOcrText = el("pip-ocr-text");
 const pipOcrCount = el("pip-ocr-count");
+const quickChipsEl = el("quick-chips");
+const toastEl = el("closure-toast");
+
+let toastTimer = null;
+export function showToast(msg, ms = 2600) {
+  if (!toastEl || !msg) return;
+  toastEl.textContent = msg;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+  }, ms);
+}
 
 const PIP_POS_KEY = "closure.pip.pos";
 function applySavedPipPos() {
@@ -116,11 +130,15 @@ let pipDismissedTask = "";
 let lastActiveTask = "";
 let pipClickPending = false;
 const pipSeize = el("pip-seize");
-const PIP_SEIZE_KEY = "closure.pip.seize";
+const pipResizeBtn = el("pip-resize");
+const PIP_SEIZE_KEY = "closure.pip.seize.v2";
+const PIP_WIDE_KEY = "closure.pip.wide";
 if (pipSeize) {
   try {
-    pipSeize.checked = localStorage.getItem(PIP_SEIZE_KEY) === "true";
-  } catch {}
+    pipSeize.checked = localStorage.getItem(PIP_SEIZE_KEY) !== "false";
+  } catch {
+    pipSeize.checked = true;
+  }
   pipSeize.addEventListener("change", () => {
     try {
       localStorage.setItem(PIP_SEIZE_KEY, String(pipSeize.checked));
@@ -128,13 +146,43 @@ if (pipSeize) {
   });
 }
 
-function showPipReticle(x, y, w, h) {
+if (pip && pipResizeBtn) {
+  const applyWide = (wide) => {
+    pip.classList.toggle("pip-wide", Boolean(wide));
+    pipResizeBtn.textContent = wide ? "⊟" : "⊡";
+    pipResizeBtn.title = wide ? "切换标准尺寸" : "放大实时画面小窗";
+    if (pip.style.left && pip.style.left !== "auto") {
+      const curLeft = parseFloat(pip.style.left);
+      if (Number.isFinite(curLeft)) {
+        const maxX = Math.max(8, window.innerWidth - pip.offsetWidth - 8);
+        pip.style.left = `${Math.max(8, Math.min(curLeft, maxX))}px`;
+      }
+    }
+  };
+  try {
+    applyWide(localStorage.getItem(PIP_WIDE_KEY) === "true");
+  } catch {}
+  pipResizeBtn.addEventListener("click", () => {
+    const next = !pip.classList.contains("pip-wide");
+    applyWide(next);
+    try {
+      localStorage.setItem(PIP_WIDE_KEY, String(next));
+    } catch {}
+  });
+}
+
+function showPipReticle(x, y, w, h, pulse = false) {
   if (!pipReticle) return;
   pipReticle.hidden = false;
   pipReticle.style.left = `${(x / 12.8).toFixed(2)}%`;
   pipReticle.style.top = `${(y / 7.2).toFixed(2)}%`;
   pipReticle.style.width = `${(w / 12.8).toFixed(2)}%`;
   pipReticle.style.height = `${(h / 7.2).toFixed(2)}%`;
+  if (pulse) {
+    pipReticle.classList.remove("pulse");
+    void pipReticle.offsetWidth;
+    pipReticle.classList.add("pulse");
+  }
 }
 
 function mapPipClickToMaa(evt, img) {
@@ -203,7 +251,26 @@ function renderScreenTelemetry(data) {
   if (Array.isArray(data.ocr) && data.ocr.length && pipOcrBox && pipOcrText && pipOcrCount) {
     pipOcrBox.hidden = false;
     pipOcrCount.textContent = String(data.ocr.length);
-    pipOcrText.textContent = data.ocr.map((item) => `[${item.rect?.join(",")}] ${item.text}`).join("\n");
+    pipOcrText.replaceChildren();
+    for (const item of data.ocr) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pip-ocr-item";
+      const label = document.createElement("span");
+      label.textContent = item.text || "(空)";
+      const coords = document.createElement("small");
+      if (Array.isArray(item.rect) && item.rect.length === 4) {
+        const [x, y, w, h] = item.rect;
+        const cx = Math.round(x + w / 2);
+        const cy = Math.round(y + h / 2);
+        coords.textContent = `${cx},${cy}`;
+        btn.title = `点击画面坐标 (${cx}, ${cy})`;
+        btn.addEventListener("mouseenter", () => showPipReticle(x, y, w, h));
+        btn.addEventListener("click", () => sendPipClick(cx, cy));
+      }
+      btn.append(label, coords);
+      pipOcrText.append(btn);
+    }
   }
 }
 
@@ -243,21 +310,19 @@ el("pip-close")?.addEventListener("click", async () => {
   }
 });
 
-pipFrame?.addEventListener("click", async (evt) => {
+async function sendPipClick(x, y) {
   if (pipClickPending) return;
-  const point = mapPipClickToMaa(evt, pipFrame);
-  if (!point) return;
   pipClickPending = true;
-  showPipReticle(Math.max(0, point.x - 18), Math.max(0, point.y - 18), 36, 36);
-  if (pipStatus) pipStatus.textContent = `正在点击游戏画面 (${point.x}, ${point.y})…`;
+  showPipReticle(Math.max(0, x - 18), Math.max(0, y - 18), 36, 36, true);
+  if (pipStatus) pipStatus.textContent = `正在点击游戏画面 (${x}, ${y})…`;
   try {
     const r = await fetch("/screen/click", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        x: point.x,
-        y: point.y,
-        preferSeize: Boolean(pipSeize?.checked),
+        x,
+        y,
+        preferSeize: pipSeize ? Boolean(pipSeize.checked) : true,
       }),
     });
     const payload = await r.json().catch(() => null);
@@ -268,46 +333,140 @@ pipFrame?.addEventListener("click", async (evt) => {
   } finally {
     pipClickPending = false;
   }
+}
+
+pipFrame?.addEventListener("mousemove", (evt) => {
+  if (!pipCoords) return;
+  const point = mapPipClickToMaa(evt, pipFrame);
+  if (!point) {
+    pipCoords.hidden = true;
+    return;
+  }
+  pipCoords.hidden = false;
+  pipCoords.textContent = `MAA ${point.x}, ${point.y}`;
 });
 
+pipFrame?.addEventListener("mouseleave", () => {
+  if (pipCoords) pipCoords.hidden = true;
+});
+
+pipFrame?.addEventListener("click", (evt) => {
+  const point = mapPipClickToMaa(evt, pipFrame);
+  if (point) void sendPipClick(point.x, point.y);
+});
+
+el("pip-front")?.addEventListener("click", async () => {
+  if (pipStatus) pipStatus.textContent = "正在将明日方舟切到前台…";
+  try {
+    const r = await fetch("/screen/focus", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const payload = await r.json().catch(() => null);
+    if (payload) renderScreenTelemetry(payload);
+    showToast(payload?.ok ? "已将明日方舟窗口置于前台" : (payload?.error || "切前台失败"));
+  } catch {
+    showToast("切前台请求失败");
+  }
+});
+
+const QUICK_PROMPTS = {
+  arknights: [
+    ["⚡ 开始唤醒", "开始唤醒"],
+    ["🏭 自动排班", "帮我排个班"],
+    ["📦 识别仓库", "识别仓库"],
+    ["👥 识别干员", "识别干员"],
+    ["💎 理智估算", "现在还有多少理智"],
+    ["🎬 查 1-7 作业", "找 1-7 挂机作业"],
+  ],
+  endfield: [
+    ["📘 黎风技能", "黎风有哪些基建技能？"],
+    ["🏛 总控中枢", "谁适合总控中枢？"],
+    ["⚔ 武器图鉴", "工业零点一是几星武器？"],
+  ],
+};
+
+function syncContextEnhancements() {
+  const { game } = getContext();
+  const sub = el("brand-sub");
+  if (sub) sub.textContent = game === "endfield" ? "Endfield · Dijiang" : "PRTS · Rhodes Island";
+  if (!quickChipsEl) return;
+  const rows = QUICK_PROMPTS[game] || QUICK_PROMPTS.arknights;
+  quickChipsEl.replaceChildren();
+  for (const [label, prompt] of rows) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-chip";
+    btn.textContent = label;
+    btn.onclick = () => window.closureApp?.send?.(prompt);
+    quickChipsEl.append(btn);
+  }
+}
+
+window.addEventListener("closure:context-change", syncContextEnhancements);
+syncContextEnhancements();
+
 el("pip-snap")?.addEventListener("click", async () => {
-  pipStatus.textContent = "正在抓屏（不会点击游戏）…";
-  const r = await fetch("/screen/capture", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ withOcr: false }),
-  });
-  if (r.ok) renderScreenTelemetry(await r.json());
+  if (pipStatus) pipStatus.textContent = "正在抓屏（不会点击游戏）…";
+  try {
+    const r = await fetch("/screen/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ withOcr: false }),
+    });
+    const data = await r.json().catch(() => null);
+    if (data) renderScreenTelemetry(data);
+    else if (pipStatus) pipStatus.textContent = "抓屏请求失败。";
+  } catch {
+    if (pipStatus) pipStatus.textContent = "抓屏通信失败。";
+  }
 });
 
 el("pip-ocr")?.addEventListener("click", async () => {
-  pipStatus.textContent = "正在抓屏并运行 OCR 识别…";
-  const r = await fetch("/screen/capture", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ withOcr: true }),
-  });
-  if (r.ok) renderScreenTelemetry(await r.json());
+  if (pipStatus) pipStatus.textContent = "正在抓屏并运行 OCR 识别…";
+  try {
+    const r = await fetch("/screen/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ withOcr: true }),
+    });
+    const data = await r.json().catch(() => null);
+    if (data) renderScreenTelemetry(data);
+    else if (pipStatus) pipStatus.textContent = "OCR 请求失败。";
+  } catch {
+    if (pipStatus) pipStatus.textContent = "OCR 通信失败。";
+  }
 });
 
 pipAutoBtn?.addEventListener("click", async () => {
   const next = pipAutoBtn.dataset.active !== "true";
-  const r = await fetch("/screen/monitor", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled: next, intervalMs: 2000 }),
-  });
-  if (r.ok) renderScreenTelemetry(await r.json());
+  try {
+    const r = await fetch("/screen/monitor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: next, intervalMs: 2000 }),
+    });
+    const data = await r.json().catch(() => null);
+    if (data) renderScreenTelemetry(data);
+  } catch {
+    showToast("切换自动监控失败");
+  }
 });
 
 el("pip-stop")?.addEventListener("click", async () => {
-  pipStatus.textContent = "正在发送紧急停止指令…";
-  const r = await fetch("/maa/stop-active", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  });
-  pipStatus.textContent = r.ok ? "已发送停止信号。" : "停止请求失败。";
+  if (pipStatus) pipStatus.textContent = "正在发送紧急停止指令…";
+  try {
+    const r = await fetch("/maa/stop-active", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (pipStatus) pipStatus.textContent = r.ok ? "已发送停止信号。" : "停止请求失败。";
+    showToast(r.ok ? "已发送紧急停止信号" : "停止请求失败");
+  } catch {
+    if (pipStatus) pipStatus.textContent = "停止请求通信失败。";
+  }
 });
 
 // SSE Events from Scheduler, Sanity & Live Screen
@@ -332,6 +491,7 @@ function connectEvents() {
       try {
         const data = JSON.parse(evt.data);
         window.closureApp?.appendNotice?.("定时提醒 · " + (data.name || "可露希尔"), data.message || "");
+        showToast(`⏰ ${data.name || "定时提醒"}：${data.message || ""}`, 4000);
         if ("Notification" in window && Notification.permission === "granted") {
           new Notification("可露希尔 · " + (data.name || "提醒"), { body: data.message });
         }

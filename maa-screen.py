@@ -8,31 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
-
-WIN32_INPUTS = {
-    "Seize": 1,
-    "SendMessage": 2,
-    "PostMessage": 4,
-    "SendMessageWithCursorPos": 32,
-    "PostMessageWithCursorPos": 64,
-    "SendMessageWithWindowPos": 128,
-    "PostMessageWithWindowPos": 256,
-    "AnchoredTouch": 1 << 10,
-}
-
-
-def resolve_win32_methods(win32: dict, capture_only: bool = False, prefer_seize: bool = False):
-    configured_mouse = win32.get("MouseMethod")
-    if prefer_seize:
-        mouse = 1
-    elif not capture_only and configured_mouse in (None, "PostMessageWithWindowPos", "SendMessageWithWindowPos", "AnchoredTouch"):
-        mouse = 64
-    else:
-        mouse = WIN32_INPUTS.get(configured_mouse, 64)
-    keyboard = WIN32_INPUTS.get(win32.get("KeyboardMethod"), 2)
-    capture = 2 if win32.get("ScreencapMethod") == "FramePool" and mouse not in (128, 256) else 16
-    alt_capture = 16 if capture == 2 else 2
-    return capture, alt_capture, mouse, keyboard
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from win32_window import bring_window_front, find_pc_window, resolve_win32_methods
 
 
 def resolve_data_dir(override: str = "") -> Path:
@@ -52,28 +29,6 @@ def atomic_write_bytes(target: Path, payload: bytes):
 
 def atomic_write_json(target: Path, payload: dict):
     atomic_write_bytes(target, json.dumps(payload, ensure_ascii=False).encode("utf8"))
-
-
-def find_pc_window():
-    user32 = ctypes.windll.user32
-    if hasattr(user32, "SetProcessDpiAwarenessContext"):
-        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-    elif hasattr(user32, "SetProcessDPIAware"):
-        user32.SetProcessDPIAware()
-    find_window = user32.FindWindowW
-    find_window.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-    find_window.restype = ctypes.c_void_p
-    return find_window("UnityWndClass", "明日方舟") or find_window("UnityWndClass", "Arknights")
-
-
-def bring_window_front(hwnd):
-    if not hwnd:
-        return
-    user32 = ctypes.windll.user32
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)
-    user32.BringWindowToTop(hwnd)
-    user32.SetForegroundWindow(hwnd)
 
 
 def target_needs_elevation(hwnd) -> bool:
@@ -211,7 +166,18 @@ def execute_pc_click(root: Path, client: str, connection: dict, x: int, y: int, 
         return None, "", f"PC 点击执行异常：{exc}"
 
 
-def delegate_pc_click(root: Path, x: int, y: int, out_file: Path, data_dir: Path, parent_pid: int, prefer_seize: bool):
+def focus_pc_window(root: Path, client: str, connection: dict, data_dir: Path):
+    hwnd = find_pc_window()
+    if not hwnd:
+        return None, False, "未检测到明日方舟 PC 客户端窗口"
+    focused = bring_window_front(hwnd)
+    image, err = capture_pc(root, client, connection, data_dir)
+    if not image:
+        return None, focused, err
+    return image, focused, None
+
+
+def delegate_pc_action(root: Path, out_file: Path, data_dir: Path, parent_pid: int, payload: dict):
     worker_file = data_dir / "pip-worker.json"
     stop_file = data_dir / "pip-worker-stop"
     req_file = data_dir / "pip-click-req.json"
@@ -244,7 +210,7 @@ def delegate_pc_click(root: Path, x: int, y: int, out_file: Path, data_dir: Path
             env={**os.environ, "RIIC_PIP_PY": sys.executable, "RIIC_PIP_ARGS": subprocess.list2cmdline(args_list)},
         )
         if spawned.returncode != 0:
-            return {"ok": False, "mode": "PC", "error": "游戏以管理员权限运行，需要一次 Windows 管理员授权才能在小窗内点击游戏。"}
+            return {"ok": False, "mode": "PC", "error": "游戏以管理员权限运行，需要一次 Windows 管理员授权才能控制游戏窗口。"}
         wait_until = time.monotonic() + 12.0
         ready = False
         while time.monotonic() < wait_until:
@@ -258,7 +224,7 @@ def delegate_pc_click(root: Path, x: int, y: int, out_file: Path, data_dir: Path
                 pass
             time.sleep(0.15)
         if not ready:
-            return {"ok": False, "mode": "PC", "error": "PC 后台点击助手启动超时"}
+            return {"ok": False, "mode": "PC", "error": "PC 前台控制助手启动超时"}
 
     req_id = uuid.uuid4().hex
     res_file.unlink(missing_ok=True)
@@ -266,9 +232,7 @@ def delegate_pc_click(root: Path, x: int, y: int, out_file: Path, data_dir: Path
         "id": req_id,
         "root": str(root),
         "outFile": str(out_file),
-        "x": int(x),
-        "y": int(y),
-        "preferSeize": bool(prefer_seize),
+        **payload,
     })
     wait_until = time.monotonic() + 12.0
     while time.monotonic() < wait_until:
@@ -281,7 +245,7 @@ def delegate_pc_click(root: Path, x: int, y: int, out_file: Path, data_dir: Path
         except Exception:
             pass
         time.sleep(0.08)
-    return {"ok": False, "mode": "PC", "error": "等待 PC 点击响应超时"}
+    return {"ok": False, "mode": "PC", "error": "等待 PC 游戏窗口响应超时"}
 
 
 def run_click_worker(data_dir: Path, parent_pid: int):
@@ -323,10 +287,18 @@ def run_click_worker(data_dir: Path, parent_pid: int):
                     gui = settings["Configurations"][settings["Current"]]["Gui"]
                     connection = gui.get("ConnectSettings", {})
                     client = gui.get("RuntimeSettings", {}).get("ClientType", "Official")
+                    if req.get("action") == "focus":
+                        image, focused, err = focus_pc_window(req_root, client, connection, data_dir)
+                        if image:
+                            atomic_write_bytes(out_file, image)
+                            atomic_write_json(res_file, {"id": req.get("id"), "ok": True, "mode": "PC", "focused": bool(focused), "bytes": len(image)})
+                        else:
+                            atomic_write_json(res_file, {"id": req.get("id"), "ok": False, "mode": "PC", "focused": bool(focused), "error": err or "切前台失败"})
+                        continue
                     cx = max(0, min(1279, int(req.get("x", 0))))
                     cy = max(0, min(719, int(req.get("y", 0))))
                     image, method_label, err = execute_pc_click(
-                        req_root, client, connection, cx, cy, data_dir, prefer_seize=bool(req.get("preferSeize")), state=state
+                        req_root, client, connection, cx, cy, data_dir, prefer_seize=bool(req.get("preferSeize", True)), state=state
                     )
                     if image:
                         atomic_write_bytes(out_file, image)
@@ -441,6 +413,7 @@ def main():
     flags = sys.argv[3:]
     with_ocr = "--ocr" in flags
     prefer_seize = "--seize" in flags
+    is_focus = "--focus" in flags
     is_worker = "--click-worker" in flags
     data_dir_arg = ""
     parent_pid = 0
@@ -479,6 +452,26 @@ def main():
     client = gui.get("RuntimeSettings", {}).get("ClientType", "Official")
     profile = connection.get("Config", "")
 
+    if is_focus:
+        if profile != "PC":
+            print(json.dumps({"ok": False, "mode": profile or "ADB", "error": "仅 PC 客户端需要切前台窗口"}, ensure_ascii=False))
+            return 3
+        hwnd = find_pc_window()
+        if not hwnd:
+            print(json.dumps({"ok": False, "mode": "PC", "error": "未检测到明日方舟 PC 客户端窗口"}, ensure_ascii=False))
+            return 3
+        if target_needs_elevation(hwnd):
+            res = delegate_pc_action(root, out_file, data_dir, parent_pid, {"action": "focus"})
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res.get("ok") else 3
+        image, focused, err = focus_pc_window(root, client, connection, data_dir)
+        if not image:
+            print(json.dumps({"ok": False, "mode": "PC", "focused": bool(focused), "error": err or "切前台失败"}, ensure_ascii=False))
+            return 3
+        atomic_write_bytes(out_file, image)
+        print(json.dumps({"ok": True, "mode": "PC", "focused": bool(focused), "bytes": len(image)}, ensure_ascii=False))
+        return 0
+
     if click_xy is not None:
         cx, cy = click_xy
         if profile == "PC":
@@ -487,7 +480,9 @@ def main():
                 print(json.dumps({"ok": False, "mode": "PC", "error": "未检测到明日方舟 PC 客户端窗口"}, ensure_ascii=False))
                 return 3
             if target_needs_elevation(hwnd):
-                res = delegate_pc_click(root, cx, cy, out_file, data_dir, parent_pid, prefer_seize)
+                res = delegate_pc_action(
+                    root, out_file, data_dir, parent_pid, {"action": "click", "x": int(cx), "y": int(cy), "preferSeize": bool(prefer_seize)}
+                )
                 print(json.dumps(res, ensure_ascii=False))
                 return 0 if res.get("ok") else 3
             image, method_label, err = execute_pc_click(root, client, connection, cx, cy, data_dir, prefer_seize=prefer_seize)

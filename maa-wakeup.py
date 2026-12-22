@@ -8,48 +8,8 @@ import subprocess
 import tempfile
 import time
 
-
-def resolve_win32_methods(win32, capture_only=False, force_mouse=None):
-    inputs = {
-        "Seize": 1,
-        "SendMessage": 2,
-        "PostMessage": 4,
-        "SendMessageWithCursorPos": 32,
-        "PostMessageWithCursorPos": 64,
-        "SendMessageWithWindowPos": 128,
-        "PostMessageWithWindowPos": 256,
-        "AnchoredTouch": 1 << 10,
-    }
-    if force_mouse is not None:
-        mouse = force_mouse
-    else:
-        configured_mouse = win32.get("MouseMethod")
-        # Fullscreen 1920x1080 windows trigger MaaWin32ControlUnit's WithWindowPos single-monitor
-        # guard and abort clicks silently; AnchoredTouch stalls 2s when occluded. Use CursorPos.
-        if not capture_only and configured_mouse in (None, "PostMessageWithWindowPos", "SendMessageWithWindowPos", "AnchoredTouch"):
-            mouse = 64
-        else:
-            mouse = inputs.get(configured_mouse, 64)
-    keyboard = inputs.get(win32.get("KeyboardMethod"), 2)
-    configured_capture = win32.get("ScreencapMethod")
-    if capture_only:
-        capture = 2 if configured_capture == "FramePool" else 16
-    elif mouse in (128, 256) or configured_capture != "FramePool":
-        capture = 16
-    else:
-        capture = 2
-    alt_capture = 2 if capture == 16 else 16
-    return capture, alt_capture, mouse, keyboard
-
-
-def bring_window_front(hwnd):
-    if not hwnd:
-        return
-    user32 = ctypes.windll.user32
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)
-    user32.BringWindowToTop(hwnd)
-    user32.SetForegroundWindow(hwnd)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from win32_window import bring_window_front, find_pc_window, resolve_win32_methods
 
 
 def wake(root, check_only, client, profile, game="", job=None, data_dir_override=""):
@@ -121,18 +81,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
     launched_game = False
     hwnd = None
     if pc:
-        # Match physical game-client coordinates on monitors with independent scaling.
-        user32 = ctypes.windll.user32
-        if hasattr(user32, "SetProcessDpiAwarenessContext"):
-            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        if hasattr(user32, "SetThreadDpiAwarenessContext"):
-            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        else:
-            user32.SetProcessDPIAware()
-        window = ctypes.windll.user32.FindWindowW
-        window.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-        window.restype = ctypes.c_void_p
-        hwnd = window("UnityWndClass", "明日方舟") or window("UnityWndClass", "Arknights")
+        hwnd = find_pc_window()
         if not hwnd:
             if not game:
                 return 6
@@ -144,7 +93,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
                 if not job and wake_stop_file.exists():
                     return 11
                 time.sleep(1)
-                hwnd = window("UnityWndClass", "明日方舟") or window("UnityWndClass", "Arknights")
+                hwnd = find_pc_window()
             if not hwnd:
                 return 8
     deadline = time.monotonic() + 90
@@ -222,6 +171,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
     wake_last_click = None
     wake_loop_aborted = False
     fallback_to_seize = False
+    needs_foreground_nudge = False
     active_mouse = 64
 
     def write_live_state(action_text="", task_name="", rect=None, active=True):
@@ -263,7 +213,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
     @Asst.CallBackType
     def callback(message, details, _):
         nonlocal completed, failed, observation, recruit_rows, repeated_menu, last_menu
-        nonlocal wake_repeated_click, wake_last_click, wake_loop_aborted, fallback_to_seize
+        nonlocal wake_repeated_click, wake_last_click, wake_loop_aborted, fallback_to_seize, needs_foreground_nudge
         if message == Message.SubTaskStart.value:
             event = json.loads(details)
             step = event.get("details", {})
@@ -279,6 +229,8 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
                     if pc and active_mouse != 1 and wake_repeated_click >= 3:
                         fallback_to_seize = True
                     else:
+                        if pc and active_mouse == 1 and wake_repeated_click >= 2:
+                            needs_foreground_nudge = True
                         limit = 8 if task_name in {"GameStart", "StartUp@GameStart"} else 10
                         if wake_repeated_click >= limit:
                             wake_loop_aborted = True
@@ -298,6 +250,8 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
                     current = (tuple(event.get("first", [])), step.get("task"))
                     repeated_menu = repeated_menu + 1 if current == last_menu else 1
                     last_menu = current
+                    if pc and active_mouse == 1 and repeated_menu >= 2:
+                        needs_foreground_nudge = True
                     target = "仓库" if request["type"] == "Depot" else "干员列表"
                     progress(f"正在进入{target}（{current[1]}，第 {repeated_menu} 次）")
             if request["type"] == "Fight" and message == Message.SubTaskStart.value:
@@ -307,6 +261,8 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
                     is_menu = task.split("@")[-1] == "Open"
                     repeated_menu = repeated_menu + 1 if is_menu else 0
                     if is_menu:
+                        if pc and active_mouse == 1 and repeated_menu >= 2:
+                            needs_foreground_nudge = True
                         progress(f"正在打开终端导航（第 {repeated_menu} 次）")
             if request["type"] == "Fight" and message == Message.SubTaskExtraInfo.value:
                 event = json.loads(details)
@@ -403,7 +359,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
             return
         cx = max(0, min(1279, int(round(float(req.get("x", 0))))))
         cy = max(0, min(719, int(round(float(req.get("y", 0))))))
-        if pc and (req.get("preferSeize") or active_mouse == 1):
+        if pc and (req.get("preferSeize", True) or active_mouse == 1):
             bring_window_front(hwnd)
         click_fn(core._Asst__ptr, cx, cy, 1)
         time.sleep(0.35)
@@ -417,10 +373,14 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
         })
 
     def poll_until_done(deadline_sec=None, allow_seize_fallback=False):
+        nonlocal needs_foreground_nudge
         last_frame_at = 0.0
         end_at = (time.monotonic() + deadline_sec) if deadline_sec else None
         while core.running():
             handle_pending_pip_click()
+            if pc and needs_foreground_nudge:
+                needs_foreground_nudge = False
+                bring_window_front(hwnd)
             if job and repeated_menu >= 8:
                 core.stop()
                 return 12
@@ -510,6 +470,8 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
         for params in batch or [request["params"]]:
             if not core.append_task(request["type"], params):
                 return 5
+        if pc and active_mouse == 1:
+            bring_window_front(hwnd)
         if not core.start():
             return 5
         interrupted = poll_until_done()
@@ -528,6 +490,8 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
     try:
         if pc and client == "Official" and not launched_game:
             progress("正在检查游戏是否已在主界面")
+            if active_mouse == 1:
+                bring_window_front(hwnd)
             if not core.append_task("Custom", {"task_names": ["PcAlreadyHome"]}) or not core.start():
                 return 5
             interrupted = poll_until_done(deadline_sec=40)
@@ -541,7 +505,13 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
             failed = False
         wake_deadline = time.monotonic() + 240
         for attempt in (0, 1):
-            progress("正在执行开始唤醒流程" if attempt == 0 else "后台点击未推进，已自动切换前台点击模式 (Seize)")
+            if pc and active_mouse == 1:
+                bring_window_front(hwnd)
+            progress(
+                "正在将明日方舟置于前台并执行唤醒"
+                if attempt == 0 and pc and active_mouse == 1
+                else ("正在执行开始唤醒流程" if attempt == 0 else "后台点击未推进，已自动切换前台点击模式 (Seize)")
+            )
             if not core.append_task("StartUp", {"client_type": client, "start_game_enabled": not pc}):
                 return 5
             if pc and client == "Official" and not core.append_task("Custom", {"task_names": ["PcHomeCheck"]}):
@@ -558,6 +528,7 @@ def wake(root, check_only, client, profile, game="", job=None, data_dir_override
                 wake_last_click = None
                 wake_loop_aborted = False
                 fallback_to_seize = False
+                needs_foreground_nudge = False
                 core, attach_err = attach_core(force_mouse=1)
                 if attach_err:
                     return attach_err
