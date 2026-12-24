@@ -1200,6 +1200,9 @@ const server = serve(
     origin = "http://127.0.0.1:" + port;
     chatRunner = createChatRunner(maaBridge, port);
     startScheduler();
+    if (process.env.RIIC_DESKTOP_CHILD === "1" && process.connected) {
+      process.send({ type: "ready", origin });
+    }
     console.log(origin);
   }
 );
@@ -1210,6 +1213,12 @@ async function shutdown() {
   closePlayerStore();
   await Promise.allSettled([closeMemoryStores(), disconnectMcpHub()]);
   server?.close?.();
+}
+if (process.env.RIIC_DESKTOP_CHILD === "1" && process.connected) {
+  process.once("disconnect", () => {
+    setTimeout(() => process.exit(1), 5000).unref();
+    shutdown().then(() => process.exit(0), () => process.exit(1));
+  });
 }
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);

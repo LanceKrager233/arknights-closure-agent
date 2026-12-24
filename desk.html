@@ -62,16 +62,16 @@ dialog textarea{width:100%;padding:9px;border:1px solid #cdd2da;border-radius:8p
 </style><link rel="stylesheet" href="/catalog.css"><link rel="stylesheet" href="/gacha.css"><link rel="stylesheet" href="/closure-theme.css">
 <main><aside id="chat-sidebar" aria-label="助手侧栏"><div class="brand"><img src="/closure.webp" width="40" height="40" alt=""><div class="brand-meta"><span id="brand-name">可露希尔</span><small class="brand-sub" id="brand-sub">PRTS · Rhodes Island</small></div><button type="button" id="close-sidebar" aria-label="关闭侧栏">×</button></div><div class="game-switch" aria-label="选择助手"><button data-game="arknights" aria-pressed="true">罗德岛</button><button data-game="endfield" aria-pressed="false">帝江号</button></div><button class="new" id="new-chat">＋ 新会话</button>
 <div class="group"><h3>会话</h3><input id="chat-filter" type="search" aria-label="搜索对话标题或消息" placeholder="搜索对话 (Ctrl+K)" title="搜索标题或消息（Ctrl+K）"><small id="no-matches" hidden>没有匹配的对话</small><div id="sessions"></div><label class="save-choice"><input id="keep-chat" type="checkbox"> 将当前会话保存到本机</label><small id="storage-status" role="status"></small></div>
-<div class="group" data-ark-only><h3>本机工具</h3><button class="wake" id="wake-open">开始唤醒</button><button data-msg="打开明日方舟">打开明日方舟</button><button id="maa-panel">MAA 工作台</button><button id="monitor-open">实时画面小窗</button><button data-msg="打开 MAA">打开 MAA</button></div>
-<div class="group" data-ark-only><h3>知识库</h3><button id="knowledge-open">搜索知识库</button><button id="skill-browse">查询干员基建技能</button><button data-msg="MAA 自定义基建里，空数组和缺少字段有什么区别？">MAA 排班协议</button></div>
-<div class="group"><h3>个人工作区</h3><button id="gacha-open" data-ark-only>抽卡记录与分析</button><button id="player-open">角色与养成目标</button><button id="memory-open">个人与长期记忆</button><button id="mcp-open">MCP 插件</button><button id="schedule-open">定时提醒</button><button id="account-open">RIIC 账号与积分</button></div><details class="settings"><summary>本机设置与体检</summary><button id="setup-open">环境体检与开箱向导</button><button id="model-settings">连接真实模型…</button><button id="configure">选择游戏入口…</button><button id="configure-maa">选择 MAA 入口…</button></details></aside>
-<button type="button" class="sidebar-scrim" aria-label="收起侧栏" tabindex="-1" hidden></button><section><div class="head"><div class="head-left"><button class="toggle" aria-label="展开或收起侧栏" aria-controls="chat-sidebar" aria-expanded="true">◧</button><h1>新会话</h1></div><div class="head-actions"><button type="button" id="sanity-pill" hidden></button><button type="button" id="monitor-toggle" class="rename" title="显示或隐藏明日方舟实时画面小窗">📺 画面小窗</button><button type="button" id="mode-label" title="切换聊天模式">本地指令模式</button><button class="rename" id="rename">编辑标题</button><button class="rename" id="delete-chat">删除对话</button></div></div>
+<details class="group tools" data-ark-only open><summary>本机工具</summary><button class="wake" id="wake-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg>开始唤醒</button><button data-msg="打开明日方舟"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>打开明日方舟</button><button id="maa-panel"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM7 8l3 3-3 3m6 0h4M8 21h8"/></svg>MAA 工作台</button><button id="monitor-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9V4H3v15h6M12 12h10v8H12z"/></svg>实时画面小窗</button><button data-msg="打开 MAA"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 4h7v7M20 4L10 14M9 5H4v15h15v-5"/></svg>打开 MAA</button></details>
+<details class="group tools" data-ark-only><summary>知识库</summary><button id="knowledge-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg>搜索知识库</button><button id="skill-browse"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>查询干员基建技能</button><button data-msg="MAA 自定义基建里，空数组和缺少字段有什么区别？"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h4"/></svg>MAA 排班协议</button></details>
+<details class="group tools"><summary>个人工作区</summary><button id="gacha-open" data-ark-only><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18h18M8 17v-6m5 6V4m5 13V8"/></svg>抽卡记录与分析</button><button id="player-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 6 0 0 1 16 0v2"/></svg>角色与养成目标</button><button id="memory-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2"/></svg>个人与长期记忆</button><button id="mcp-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 2v5m8-5v5M5 7h14v4a7 7 0 0 1-14 0zM12 18v4"/></svg>MCP 插件</button><button id="schedule-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2"/></svg>定时提醒</button><button id="account-open"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 10h18M7 15h3"/></svg>RIIC 账号与积分</button></details><details class="settings"><summary>本机设置与体检</summary><button id="setup-open">环境体检与开箱向导</button><button id="model-settings">连接真实模型…</button><button id="configure">选择游戏入口…</button><button id="configure-maa">选择 MAA 入口…</button></details></aside>
+<button type="button" class="sidebar-scrim" aria-label="收起侧栏" tabindex="-1" hidden></button><section><div class="head"><div class="head-left"><button class="toggle" aria-label="展开或收起侧栏" aria-controls="chat-sidebar" aria-expanded="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button><h1>新会话</h1></div><div class="head-actions"><button type="button" id="sanity-pill" hidden></button><button type="button" id="monitor-toggle" class="rename" title="显示或隐藏明日方舟实时画面小窗">画面小窗</button><button type="button" id="mode-label" title="切换聊天模式">本地指令模式</button><button class="rename" id="rename" aria-label="编辑标题" title="编辑标题"><svg viewBox="0 0 24 24"><path d="M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z"/></svg></button><button class="rename" id="delete-chat" aria-label="删除对话" title="删除对话"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></div></div>
 <nav aria-label="会话视图"><button id="conversation" aria-pressed="true">对话</button><button id="activity" aria-pressed="false">轨迹</button><button id="latest-message" type="button" hidden>↓ 回到最新</button></nav>
 <div id="log" class="panel" role="log" aria-live="polite"></div><div id="timeline" class="panel" hidden></div>
+<dialog id="tool-picker" aria-label="常用工具"><div class="dialog-head"><h3>常用工具</h3><button type="button" aria-label="关闭" data-close>×</button></div></dialog>
 <template id="welcome">
   <div class="welcome">
-    <div class="welcome-id"><span></span>罗德岛 · 本机工作区</div>
-    <h2>博士，今天想先做什么？</h2>
+    <div class="greeting"><img class="mascot" src="/closure.webp" alt=""><h2>博士，今天想做什么？</h2></div>
     <div class="shortcuts">
       <button type="button" data-open="skill-browse">
         <svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
@@ -96,7 +96,7 @@ dialog textarea{width:100%;padding:9px;border:1px solid #cdd2da;border-radius:8p
     </div>
   </div>
 </template>
-<div id="quick-chips" class="quick-chips" aria-label="快捷指令"></div><form class="composer"><textarea id="chat-input" rows="1" aria-label="给可露希尔发消息" maxlength="500" placeholder="发消息，或输入「开始唤醒」" required></textarea><div class="bar"><button type="button" id="quick-wake">⚡ 开始唤醒</button><small class="composer-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+K 搜对话</small><span class="pending" role="status"></span><button type="button" id="stop-stream" hidden>停止生成</button><button class="send" aria-label="发送">↑</button></div></form></section></main>
+<div id="quick-chips" class="quick-chips" aria-label="快捷指令"></div><form class="composer"><textarea id="chat-input" rows="1" aria-label="给可露希尔发消息" maxlength="500" placeholder="问点什么，或告诉我你想做的事…" required></textarea><div class="bar"><button type="button" id="more-tools" title="打开工具" aria-label="打开工具" aria-haspopup="dialog">＋</button><button type="button" id="quick-wake">开始唤醒</button><small class="composer-hint">Shift + Enter 换行</small><span class="pending" role="status"></span><button type="button" id="stop-stream" hidden>停止生成</button><button class="send" aria-label="发送">↑</button></div></form></section></main>
 <dialog id="gacha" aria-labelledby="g-title">
   <header><div><small>罗德岛 · 寻访档案</small><h2 id="g-title">抽卡记录与分析</h2></div><button type="button" data-close aria-label="关闭抽卡分析">×</button></header>
   <div class="g-body">
@@ -778,11 +778,10 @@ titleDialog.querySelector("form").onsubmit=event=>{
 function showWelcome(chat){
   const empty=chat.messages.length===1&&!chat.messages[0].user&&!chat.messages[0].receipt;
   log.classList.toggle("is-empty",empty);
-  if(!empty)return;
+
   const welcome=document.querySelector("#welcome").content.firstElementChild.cloneNode(true);
   if(chat.game==="endfield"){
     welcome.querySelector(".gacha-shortcut").remove();
-    welcome.querySelector(".welcome-id").lastChild.textContent="帝江号 · 本机工作区";
     welcome.querySelector("h2").textContent="管理员，今天想了解什么？";
     const questions=[["干员技能","黎风有哪些基建技能？"],["设施分配","谁适合总控中枢？"],["武器图鉴","工业零点一是几星武器？"]];
     const buttons=welcome.querySelectorAll("button");
@@ -797,7 +796,15 @@ function showWelcome(chat){
   }
   for(const button of welcome.querySelectorAll("[data-open]"))
     button.onclick=()=>document.getElementById(button.dataset.open).click();
-  log.prepend(welcome);
+  const picker=document.querySelector("#tool-picker");
+  picker.querySelector("[data-close]").onclick=()=>picker.close();
+  picker.querySelector(".shortcuts")?.remove();
+  picker.append(welcome.querySelector(".shortcuts"));
+  picker.querySelector(".shortcuts").addEventListener("click",e=>{
+    if(e.target.closest("button"))picker.close();
+  },true);
+  document.querySelector("#more-tools").onclick=()=>picker.showModal();
+  if(empty)log.prepend(welcome);
 }
 function selectChat(chat){
   if(active){if(!log.hidden)active.readPosition=log.scrollHeight-log.scrollTop-log.clientHeight<90?null:log.scrollTop;active.draft=input.value;flushDraft(active);active.button.classList.remove("selected");active.button.removeAttribute("aria-current");if(active.game!==chat.game)filter.value="";}
@@ -806,7 +813,7 @@ function selectChat(chat){
   for(const el of document.querySelectorAll("[data-ark-only],#quick-wake"))el.hidden=chat.game==="endfield";
   refreshChatList();rememberSelection();
   document.querySelector("#brand-name").textContent=chat.game==="endfield"?"帝江号助手":"可露希尔";
-  input.placeholder=chat.game==="endfield"?"问帝江号助手，例如「黎风适合哪个设施？」":"发消息，或输入「开始唤醒」";
+  input.placeholder=chat.game==="endfield"?"问帝江号助手，例如「黎风适合哪个设施？」":"发消息，或让可露希尔帮你执行任务";
   history=chat.history;log.replaceChildren(...chat.messages.map(renderMessage));
   input.setAttribute("aria-label",chat.game==="endfield"?"给帝江号助手发消息":"给可露希尔发消息");
   chat.button.setAttribute("aria-current","page");chat.button.classList.add("selected");updateTitle(chat);keep.checked=chat.saved;

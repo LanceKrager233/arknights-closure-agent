@@ -1,31 +1,44 @@
+const {setTimeout:delay}=require("node:timers/promises");
 const {app,BrowserWindow,WebContentsView,ipcMain,dialog}=require("electron");
 const path=require("node:path");
-const fs=require("node:fs/promises");
 const {spawn}=require("node:child_process");
-const {setTimeout:delay}=require("node:timers/promises");
 const site="https://riic.autos";
 const port=app.isPackaged?"5248":"5238";
 const local="http://127.0.0.1:"+port+"/";
 const routes=require("./riic-pages.cjs");
 const {scheduleController}=require("./riic-schedule.cjs");
 const scheduleKey=require("node:crypto").randomUUID();
-let server;
-async function ensureServer(){
-  const html=await fs.readFile(path.join(__dirname,"desk.html"),"utf8");
-  for(let attempt=0;attempt<60;attempt++){
-    const response=await fetch(local,{redirect:"manual",signal:AbortSignal.timeout(2000)}).catch(()=>null);
-    if(response){
-      if(!server||!response.ok||await response.text()!==html)throw Error(port+" 端口由其他服务占用。");
-      return;
-    }
-    if(!server){
-      server=spawn(app.isPackaged?path.join(process.resourcesPath,"runtime","node.exe"):process.env.npm_node_execpath||"node",["desk.mjs"],{cwd:__dirname,windowsHide:true,env:{...process.env,RIIC_BUTLER_PORT:port,RIIC_SCHEDULE_KEY:scheduleKey},stdio:"ignore"});
-      server.on("error",()=>{server.failed=true});
-    }
-    if(server.failed||server.exitCode!==null)break;
-    await delay(250);
-  }
-  throw Error("助手服务启动失败，请检查 Node.js 与项目依赖。");
+let server, quitting=false;
+function ensureServer(){
+  return new Promise((resolve,reject)=>{
+    const runtime=app.isPackaged?path.join(process.resourcesPath,"runtime","node.exe"):process.env.npm_node_execpath||"node";
+    server=spawn(runtime,["desk.mjs"],{
+      cwd:__dirname,windowsHide:true,stdio:["ignore","ignore","pipe","ipc"],
+      env:{...process.env,RIIC_BUTLER_PORT:port,RIIC_SCHEDULE_KEY:scheduleKey,RIIC_DESKTOP_CHILD:"1"}
+    });
+    let ready=false,diagnostic="";
+    const timer=setTimeout(()=>fail("本地服务启动超过 30 秒，请重新打开可露希尔。"),30000);
+    function fail(message){clearTimeout(timer);reject(Error(message))}
+    server.stderr.setEncoding("utf8");
+    server.stderr.on("data",chunk=>{if(!ready)diagnostic=(diagnostic+chunk).slice(-8192)});
+    server.once("error",()=>fail("无法启动本地运行时，请检查程序文件是否完整。"));
+    server.once("exit",code=>{
+      if(quitting)return;
+      if(!ready){
+        if(diagnostic.includes("EADDRINUSE"))return fail(port+" 端口已被占用，请关闭其他助手实例后再试。");
+        if(diagnostic.includes("MODULE_NOT_FOUND"))return fail("本地服务缺少依赖，请重新安装可露希尔。");
+        return fail("本地服务启动失败，退出码 "+code+"。");
+      }
+      dialog.showErrorBox("可露希尔","本地服务意外退出，任务结果未知。请核对游戏状态后重新打开助手。");
+      app.quit();
+    });
+    server.on("message",message=>{
+      if(message?.type!=="ready"||message.origin+"/"!==local)return;
+      ready=true;
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 function createDesktop(){
   const win=new BrowserWindow({width:1580,height:970,minWidth:1010,minHeight:640,autoHideMenuBar:true,title:"可露希尔 · RIIC",backgroundColor:"#f3f5f7",webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,preload:path.join(__dirname,"desktop-preload.cjs")}});
@@ -135,4 +148,12 @@ function readSearch(placeholder){
 if(!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(ensureServer).then(createDesktop).catch(e=>{dialog.showErrorBox("可露希尔",e.message);app.quit()});
 app.on("window-all-closed",()=>app.quit());
+app.on("second-instance",()=>{
+  const win=BrowserWindow.getAllWindows()[0];
+  if(!win)return;
+  if(win.isMinimized())win.restore();
+  win.show();
+  win.focus();
+});
+app.on("before-quit",()=>{quitting=true});
 app.on("will-quit",()=>server?.kill());

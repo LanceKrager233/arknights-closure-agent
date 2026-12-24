@@ -29,7 +29,7 @@
   "devDependencies": {
     "electron": "43.1.0"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "main": "desktop-app.cjs",
   "description": "可露希尔 · 明日方舟桌面助手",
   "author": "LanceKrager233"

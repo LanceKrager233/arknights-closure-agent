@@ -23,7 +23,7 @@ export async function refreshSanityPill() {
   if (!role) {
     sanityPill.hidden = false;
     sanityPill.dataset.unbound = "true";
-    sanityPill.textContent = "👤 未绑定角色";
+    sanityPill.textContent = "绑定角色";
     sanityPill.title = "点击选择或添加明日方舟角色档案（同步理智、干员与仓库）";
     return;
   }
@@ -387,17 +387,16 @@ el("pip-front")?.addEventListener("click", async () => {
 
 const QUICK_PROMPTS = {
   arknights: [
-    ["⚡ 开始唤醒", "开始唤醒"],
-    ["🏭 自动排班", "帮我排个班"],
-    ["📦 识别仓库", "识别仓库"],
-    ["👥 识别干员", "识别干员"],
-    ["💎 理智估算", "现在还有多少理智"],
-    ["🎬 查 1-7 作业", "找 1-7 挂机作业"],
+    ["自动排班", "帮我排个班"],
+    ["识别仓库", "识别仓库"],
+    ["识别干员", "识别干员"],
+    ["理智估算", "现在还有多少理智"],
+    ["查 1-7 作业", "找 1-7 挂机作业"],
   ],
   endfield: [
-    ["📘 黎风技能", "黎风有哪些基建技能？"],
-    ["🏛 总控中枢", "谁适合总控中枢？"],
-    ["⚔ 武器图鉴", "工业零点一是几星武器？"],
+    ["黎风技能", "黎风有哪些基建技能？"],
+    ["总控中枢", "谁适合总控中枢？"],
+    ["武器图鉴", "工业零点一是几星武器？"],
   ],
 };
 
